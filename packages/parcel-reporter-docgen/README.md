@@ -7,7 +7,7 @@ A Parcel reporter plugin that extracts UI component documentation and prop types
 - **Automated Prop Extraction**: Parses component props, types, descriptions, default values, and required status.
 - **Structured Expanded Types**: Emits `type.expanded` metadata for generic mapped unions (`T | { [K in Keys]?: T }`), type aliases, utility objects (`Partial<Record<...>>`, `Omit<...>`), unions, and function signatures while keeping React/DOM stop types (`ReactNode`, `ElementType`, `Ref`, etc.) compact.
 - **Compound Component Support**: Handles dot-notation subcomponents (`Dialog.Title`) and `Object.assign` assignment patterns (`Object.assign(Base, { Sub })`).
-- **Incremental Caching**: Tracks modification times (`mtime`) across component sources, `tsconfig.json`, and the reporter itself to only reparse changed components (with a `--force` escape hatch).
+- **Incremental Caching**: Checks modification times (`mtime`) natively in Rust during `build_start` across component sources, `tsconfig.json`, and the reporter itself—skipping Node/TypeScript startup entirely when all outputs are up-to-date, and only reparsing changed components (with a `--force` CLI escape hatch).
 - **Configurable TSConfig**: Supports custom `tsconfig.json` paths for complex workspaces.
 
 ## Installation
