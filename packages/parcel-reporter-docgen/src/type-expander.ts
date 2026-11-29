@@ -368,9 +368,8 @@ function getPropType(
 }
 
 /**
- * Detects the structural `Value | { [K in Keys]?: Value }` pattern
- * (e.g. `ResponsiveValue<Value, BP>`), returning the scalar `valueType`,
- * declaration-ordered keys, and formatted object shape.
+ * Detects the structural `T | { [K in Keys]?: T }` pattern, returning the
+ * scalar `valueType`, declaration-ordered keys, and formatted object shape.
  */
 function detectMappedUnion(
   rawType: ts.Type,
@@ -707,7 +706,7 @@ export function expandPropType(
 
   const propType = rawPropType.getConstraint() ?? rawPropType;
 
-  // 1. Structural `Value | { [K in Keys]?: Value }` (e.g. ResponsiveValue<V, BP>)
+  // 1. Structural `T | { [K in Keys]?: T }` mapped union
   const mappedUnion = detectMappedUnion(
     propType,
     displayedTypeName,
