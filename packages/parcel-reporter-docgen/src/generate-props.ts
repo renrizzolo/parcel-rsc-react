@@ -328,7 +328,7 @@ export async function generateProps(
             subName = doc.displayName;
           }
 
-          if (subName && subName !== componentName) {
+          if (subName && subName !== componentName && /^[A-Z]/.test(subName)) {
             const existing = subcomponents[subName];
             if (
               existing &&
@@ -684,11 +684,15 @@ function getAssignedInfo(sourceText: string, compName: string) {
               for (const prop of call.arguments[1]!.properties) {
                 if (ts.isPropertyAssignment(prop)) {
                   const propName = prop.name.getText(sourceFile);
-                  const initName = prop.initializer.getText(sourceFile);
-                  subcomponentsMap.set(propName, initName);
+                  if (/^[A-Z]/.test(propName)) {
+                    const initName = prop.initializer.getText(sourceFile);
+                    subcomponentsMap.set(propName, initName);
+                  }
                 } else if (ts.isShorthandPropertyAssignment(prop)) {
                   const propName = prop.name.getText(sourceFile);
-                  subcomponentsMap.set(propName, propName);
+                  if (/^[A-Z]/.test(propName)) {
+                    subcomponentsMap.set(propName, propName);
+                  }
                 }
               }
             }
