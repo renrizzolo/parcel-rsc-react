@@ -1,11 +1,13 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 use parcel_plugin::{
   CodeFrame, CodeHighlight, Config, Diagnostic, LogLevel, Options, Plugin, register_plugin,
 };
 use serde::Deserialize;
+use wax::Glob;
 
 const PACKAGE_NAME: &str = "@renr/parcel-reporter-docgen";
 
@@ -152,6 +154,16 @@ impl Plugin for DocgenReporter {
       )));
     };
 
+    if are_docgen_outputs_up_to_date(
+      source,
+      &self.config.root_dir,
+      self.config.output.as_deref().unwrap_or("docgen"),
+      self.config.tsconfig.as_deref(),
+      &cli_path,
+    ) {
+      return Ok(());
+    }
+
     let mut cmd = Command::new("node");
     cmd
       .arg(&cli_path)
@@ -263,6 +275,124 @@ fn find_docgen_cli(root_dir: &Path, project_root: &Path) -> Option<PathBuf> {
   None
 }
 
+fn file_mtime(path: &Path) -> Option<SystemTime> {
+  fs::metadata(path).ok()?.modified().ok()
+}
+
+fn max_existing_mtime(paths: &[PathBuf]) -> Option<SystemTime> {
+  paths.iter().filter_map(|p| file_mtime(p)).max()
+}
+
+fn normalize_lexical_path(base: &Path, path: impl AsRef<Path>) -> PathBuf {
+  let joined = base.join(path);
+  let mut resolved = PathBuf::new();
+  for component in joined.components() {
+    match component {
+      Component::CurDir => {}
+      Component::ParentDir => match resolved.file_name() {
+        Some(_) => {
+          resolved.pop();
+        }
+        None if resolved.has_root() => {}
+        None => resolved.push(component),
+      },
+      component => resolved.push(component),
+    }
+  }
+  resolved
+}
+
+fn split_glob_dir_and_pattern(pattern: &str) -> (String, String) {
+  let magic_chars = ['*', '?', '{', '['];
+  let magic_idx = pattern
+    .char_indices()
+    .find(|&(_, ch)| magic_chars.contains(&ch))
+    .map(|(idx, _)| idx)
+    .unwrap_or(pattern.len());
+  let prefix = &pattern[..magic_idx];
+  if let Some(sep_idx) = prefix.rfind(['/', '\\']) {
+    let dir = if sep_idx == 0 {
+      prefix[..1].to_owned()
+    } else {
+      prefix[..sep_idx].to_owned()
+    };
+    let sub = pattern[sep_idx + 1..].replace('\\', "/");
+    (dir, sub)
+  } else {
+    (String::new(), pattern.replace('\\', "/"))
+  }
+}
+
+/// Fast-path freshness check matching `generateProps()` mtime logic natively in Rust so
+/// `build_start` avoids spawning Node and loading TypeScript when all outputs are current.
+fn are_docgen_outputs_up_to_date(
+  source_pattern: &str,
+  root_dir: &Path,
+  output: &str,
+  tsconfig: Option<&str>,
+  cli_path: &Path,
+) -> bool {
+  let (dir_prefix, sub_glob) = split_glob_dir_and_pattern(source_pattern);
+  let search_dir = normalize_lexical_path(root_dir, &dir_prefix);
+  if !search_dir.is_dir() {
+    return false;
+  }
+
+  let Ok(glob) = Glob::new(&sub_glob) else {
+    return false;
+  };
+
+  let output_dir = normalize_lexical_path(root_dir, output);
+  if !output_dir.is_dir() {
+    return false;
+  }
+
+  let tsconfig_path = tsconfig
+    .map(|p| normalize_lexical_path(root_dir, p))
+    .unwrap_or_else(|| normalize_lexical_path(root_dir, "./tsconfig.json"));
+
+  let mut dep_paths = vec![tsconfig_path];
+  if let Some(cli_dir) = cli_path.parent() {
+    dep_paths.push(cli_dir.join("generate-props.mjs"));
+    dep_paths.push(cli_dir.join("type-expander.mjs"));
+  }
+  let dep_mtime = max_existing_mtime(&dep_paths);
+
+  let mut matched_any = false;
+  for entry in glob.walk(&search_dir) {
+    let Ok(entry) = entry else {
+      return false;
+    };
+    let path = entry.path();
+    if !path.is_file() {
+      continue;
+    }
+    matched_any = true;
+
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+      return false;
+    };
+    let output_file = output_dir.join(format!("{stem}.json"));
+    let Some(out_mtime) = file_mtime(&output_file) else {
+      return false;
+    };
+    let Some(src_mtime) = file_mtime(path) else {
+      return false;
+    };
+
+    let required_mtime = match dep_mtime {
+      Some(dep) if dep > src_mtime => dep,
+      _ => src_mtime,
+    };
+
+    if out_mtime < required_mtime {
+      return false;
+    }
+  }
+
+  matched_any
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -304,6 +434,58 @@ mod tests {
 
     let found = find_docgen_cli(&nested, &base);
     assert_eq!(found.as_deref(), Some(cli_file.as_path()));
+
+    let _ = fs::remove_dir_all(&base);
+  }
+
+  #[test]
+  fn test_are_docgen_outputs_up_to_date_detects_missing_and_stale() {
+    let unique = SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .unwrap_or_default()
+      .as_nanos();
+    let base = std::env::temp_dir().join(format!("parcel-docgen-fresh-test-{unique}"));
+    let src_dir = base.join("packages/ui/src");
+    let app_dir = base.join("apps/docs");
+    let out_dir = app_dir.join("docgen/components");
+    let cli_file = base.join("cli.mjs");
+
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&out_dir).unwrap();
+    fs::write(app_dir.join("tsconfig.json"), "{}\n").unwrap();
+    fs::write(&cli_file, "export {};\n").unwrap();
+    fs::write(src_dir.join("Button.tsx"), "export function Button() {}\n").unwrap();
+
+    // Missing output JSON -> stale
+    assert!(!are_docgen_outputs_up_to_date(
+      "../../packages/ui/src/*.{ts,tsx}",
+      &app_dir,
+      "docgen/components",
+      None,
+      &cli_file
+    ));
+
+    // Write output JSON after source -> up to date
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(out_dir.join("Button.json"), "{}\n").unwrap();
+    assert!(are_docgen_outputs_up_to_date(
+      "../../packages/ui/src/*.{ts,tsx}",
+      &app_dir,
+      "docgen/components",
+      None,
+      &cli_file
+    ));
+
+    // Touch source after output -> stale
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(src_dir.join("Button.tsx"), "export function Button() { return null; }\n").unwrap();
+    assert!(!are_docgen_outputs_up_to_date(
+      "../../packages/ui/src/*.{ts,tsx}",
+      &app_dir,
+      "docgen/components",
+      None,
+      &cli_file
+    ));
 
     let _ = fs::remove_dir_all(&base);
   }
