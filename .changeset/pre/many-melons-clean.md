@@ -1,5 +1,4 @@
 ---
-"example-docgen": minor
 "@renr/parcel-reporter-docgen": minor
 ---
 
