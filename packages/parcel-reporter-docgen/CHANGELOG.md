@@ -1,5 +1,11 @@
 # @renr/parcel-reporter-docgen
 
+## 0.1.0-beta.14
+
+### Patch Changes
+
+- [#64](https://github.com/renrizzolo/parcel-rsc-react/pull/64) [`a8c306e`](https://github.com/renrizzolo/parcel-rsc-react/commit/a8c306ebb735d803e0d55d819eea27703bd7007e) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Ignore lowercase non-component exports (utility functions, hooks, recipes) when collecting compound component subcomponents.
+
 ## 0.1.0-beta.13
 
 ### Patch Changes
