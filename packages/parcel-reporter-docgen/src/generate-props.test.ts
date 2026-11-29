@@ -222,6 +222,10 @@ export interface ComplexComponentProps {
   labels?: Partial<Record<Mode, React.ReactNode>>;
   /** Callback prop. */
   onSelect?: (mode: Mode) => void;
+  /** Optional React.ElementType should remain a stop-type and not expand all intrinsic tags. */
+  as?: React.ElementType;
+  /** Optional React.Ref should remain a stop-type and not expand ref callbacks. */
+  ref?: React.Ref<HTMLDivElement>;
 }
 
 export function ComplexComponent(_props: ComplexComponentProps) {
@@ -237,7 +241,7 @@ export function ComplexComponent(_props: ComplexComponentProps) {
       const doc = JSON.parse(await fs.readFile(jsonPath, "utf-8"));
       const props = doc.props;
 
-      // 1. Mapped-union literal values: no mangled leading "|" and factored expansion
+      // 1. Mapped-union literal values: declaration-ordered keys and direct object formatting (no synthetic `type Value`)
       expect(props.align.type.name).toBe(
         'MappedValue<"baseline" | "center" | "end" | "start" | "stretch", SlotKey> | undefined'
       );
@@ -247,29 +251,27 @@ export function ComplexComponent(_props: ComplexComponentProps) {
         alias: "MappedValue",
         values: ['"baseline"', '"center"', '"end"', '"start"', '"stretch"'],
         valueType: '"baseline" | "center" | "end" | "start" | "stretch"',
-        keys: ["alpha", "base", "beta", "gamma"],
+        keys: ["base", "alpha", "beta", "gamma"],
         formatted: [
-          'type Value = "baseline" | "center" | "end" | "start" | "stretch";',
-          "",
-          "Value | {",
-          "  alpha?: Value;",
-          "  base?: Value;",
-          "  beta?: Value;",
-          "  gamma?: Value;",
+          "{",
+          '  base?: "baseline" | "center" | "end" | "start" | "stretch";',
+          '  alpha?: "baseline" | "center" | "end" | "start" | "stretch";',
+          '  beta?: "baseline" | "center" | "end" | "start" | "stretch";',
+          '  gamma?: "baseline" | "center" | "end" | "start" | "stretch";',
           "}",
         ].join("\n"),
       });
 
-      // 2. Mapped-union with primitive scalar & key subset (inlined directly, no values array)
+      // 2. Mapped-union with primitive scalar & key subset (preserves key order, no values array)
       expect(props.compact.type.expanded).toEqual({
         kind: "mapped-union",
         alias: "MappedValue",
         valueType: "number",
-        keys: ["alpha", "base", "beta"],
+        keys: ["base", "alpha", "beta"],
         formatted: [
-          "number | {",
-          "  alpha?: number;",
+          "{",
           "  base?: number;",
+          "  alpha?: number;",
           "  beta?: number;",
           "}",
         ].join("\n"),
@@ -320,6 +322,35 @@ export function ComplexComponent(_props: ComplexComponentProps) {
         kind: "function",
         formatted: '(mode: "auto" | "dark" | "light") => void',
       });
+
+      // 7. Optional stop-type union aliases (ElementType, Ref) are not expanded
+      expect(props.as.type.expanded).toBeUndefined();
+      expect(props.ref.type.expanded).toBeUndefined();
+
+      // 8. `force: true` regenerates even when output mtime is newer than source
+      await fs.writeFile(jsonPath, '{"stale":true}\n', "utf-8");
+      await generateProps(
+        "src/**/*.tsx",
+        tmpDir,
+        outDir,
+        () => {},
+        undefined,
+        false
+      );
+      expect(JSON.parse(await fs.readFile(jsonPath, "utf-8"))).toEqual({
+        stale: true,
+      });
+
+      await generateProps(
+        "src/**/*.tsx",
+        tmpDir,
+        outDir,
+        () => {},
+        undefined,
+        true
+      );
+      const regenerated = JSON.parse(await fs.readFile(jsonPath, "utf-8"));
+      expect(regenerated.name).toBe("ComplexComponent");
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
