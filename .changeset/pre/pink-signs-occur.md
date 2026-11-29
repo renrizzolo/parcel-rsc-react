@@ -1,5 +1,4 @@
 ---
-"parcel-reporter-rsc-router-example": patch
 "@renr/parcel-plugin-rsc-router": patch
 ---
 

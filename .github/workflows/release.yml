@@ -82,9 +82,9 @@ jobs:
         run: node scripts/check-native-plugins.mjs --wait packages/parcel-plugin-rsc-router packages/parcel-reporter-docgen
 
       - name: Create Release Pull Request or Publish
-        uses: changesets/action@v1
+        uses: changesets/action@v2
         with:
-          version: pnpm run version
-          publish: pnpm release
+          version-script: pnpm run version
+          publish-script: pnpm release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

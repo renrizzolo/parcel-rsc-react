@@ -1,5 +1,4 @@
 ---
-"example-docgen": patch
 "@renr/parcel-reporter-docgen": patch
 ---
 
