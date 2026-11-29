@@ -324,4 +324,101 @@ export function ComplexComponent(_props: ComplexComponentProps) {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("should not expand React.ElementType into IntrinsicElements and should normalize its display name", async () => {
+    const tmpDir = path.join(exampleDir, ".tmp-element-type");
+    const srcDir = path.join(tmpDir, "src");
+    const outDir = path.join(tmpDir, "dist");
+    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.mkdir(srcDir, { recursive: true });
+
+    try {
+      await fs.writeFile(
+        path.join(tmpDir, "tsconfig.json"),
+        JSON.stringify(
+          {
+            compilerOptions: {
+              jsx: "react-jsx",
+              strict: true,
+              esModuleInterop: true,
+            },
+          },
+          null,
+          2
+        ),
+        "utf-8"
+      );
+
+      await fs.writeFile(
+        path.join(srcDir, "PolymorphicComponent.tsx"),
+        `import React from "react";
+
+export interface PolymorphicProps {
+  /** Direct optional React.ElementType prop. */
+  as?: React.ElementType;
+  /** Nested object containing a React.ElementType property. */
+  slotProps?: {
+    as?: React.ElementType;
+    size?: "sm" | "md";
+  };
+}
+
+export function PolymorphicComponent(_props: PolymorphicProps) {
+  return <div />;
+}
+`,
+        "utf-8"
+      );
+
+      await fs.writeFile(
+        path.join(srcDir, "GenericLink.tsx"),
+        `import React from "react";
+
+export interface GenericLinkProps<E extends React.ElementType = "a"> {
+  /** Generic constrained React.ElementType prop. */
+  as?: E;
+  href?: string;
+}
+
+export function GenericLink<E extends React.ElementType = "a">(
+  _props: GenericLinkProps<E>
+) {
+  return <a />;
+}
+`,
+        "utf-8"
+      );
+
+      await generateProps("src/**/*.tsx", tmpDir, outDir, () => {});
+
+      const polyDoc = JSON.parse(
+        await fs.readFile(
+          path.join(outDir, "PolymorphicComponent.json"),
+          "utf-8"
+        )
+      );
+      expect(polyDoc.props.as.type.name).toBe("React.ElementType | undefined");
+      expect(polyDoc.props.as.type.expanded).toBeUndefined();
+      expect(polyDoc.props.as.shortPropTypeName).toBeNull();
+
+      expect(polyDoc.props.slotProps.type.expanded).toEqual({
+        kind: "object",
+        formatted: [
+          "{",
+          "  as?: React.ElementType;",
+          '  size?: "md" | "sm";',
+          "}",
+        ].join("\n"),
+      });
+
+      const linkDoc = JSON.parse(
+        await fs.readFile(path.join(outDir, "GenericLink.json"), "utf-8")
+      );
+      expect(linkDoc.props.as.type.name).toBe("React.ElementType | undefined");
+      expect(linkDoc.props.as.type.expanded).toBeUndefined();
+      expect(linkDoc.props.as.shortPropTypeName).toBeNull();
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
