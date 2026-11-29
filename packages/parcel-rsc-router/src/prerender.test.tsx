@@ -202,4 +202,45 @@ describe("prerenderStaticSite", () => {
     expect(renderHTMLMock.mock.calls[0]?.[1]?.component).toBe(Layout);
     expect(renderHTMLMock.mock.calls[1]?.[1]?.component).toBe(Layout);
   });
+
+  it("reuses discovered fallbackBootstrap without probing subsequent wrapped pages", async () => {
+    const outDir = await fs.mkdtemp(path.join(os.tmpdir(), "rsc-prerender-"));
+    tempDirs.push(outDir);
+
+    const Layout: ComponentType<{ children?: React.ReactNode }> & {
+      bootstrapScript?: string;
+    } = ({ children }) => <main>{children}</main>;
+    Layout.bootstrapScript = 'import("/client/layout.js")';
+
+    const FirstPage = vi.fn(({ currentPage }: PageProps) => (
+      <Layout>{currentPage.name}</Layout>
+    ));
+    const SecondPage = vi.fn(({ currentPage }: PageProps) => (
+      <Layout>{currentPage.name}</Layout>
+    ));
+
+    await prerenderStaticSite({
+      routes: [
+        { path: "/", slug: "index", html: "/index.html", rsc: "/index.rsc" },
+        {
+          path: "/second",
+          slug: "second",
+          html: "/second.html",
+          rsc: "/second.rsc",
+        },
+      ],
+      pages: {
+        "/index.html": { default: FirstPage },
+        "/second.html": { default: SecondPage },
+      },
+      outDir,
+      staticDir: path.join(outDir, "nonexistent-static"),
+    });
+
+    expect(FirstPage).toHaveBeenCalledTimes(1);
+    expect(SecondPage).not.toHaveBeenCalled();
+    expect(renderHTMLMock).toHaveBeenCalledTimes(2);
+    expect(renderHTMLMock.mock.calls[0]?.[1]?.component).toBe(Layout);
+    expect(renderHTMLMock.mock.calls[1]?.[1]?.component).toBe(Layout);
+  });
 });
