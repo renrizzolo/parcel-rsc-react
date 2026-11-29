@@ -1,5 +1,11 @@
 # @renr/parcel-reporter-docgen
 
+## 0.1.0-beta.12
+
+### Minor Changes
+
+- [#58](https://github.com/renrizzolo/parcel-rsc-react/pull/58) [`c34cb59`](https://github.com/renrizzolo/parcel-rsc-react/commit/c34cb59cac1fe6d38f5f51928913f7ba014dfba7) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Add structured `type.expanded` metadata for generic mapped-union, alias, utility object, array, union, and callback prop types, and fix top-level union splitting so unions nested inside generic type arguments are not mangled.
+
 ## 0.1.0-beta.11
 
 ### Minor Changes
