@@ -156,25 +156,6 @@ function sortUnionMembers(members: string[]): string[] {
   });
 }
 
-function isStopTypeName(typeName: string): boolean {
-  const trimmed = typeName.trim();
-  if (!trimmed) return false;
-  if (splitTopLevelUnion(trimmed).length > 1) return false;
-  if (STOP_TYPE_NAMES.has(trimmed)) return true;
-
-  const openIdx = trimmed.indexOf("<");
-  const baseName = openIdx !== -1 ? trimmed.slice(0, openIdx).trim() : trimmed;
-  if (STOP_TYPE_NAMES.has(baseName)) return true;
-
-  const dotIdx = baseName.lastIndexOf(".");
-  if (dotIdx !== -1) {
-    const shortName = baseName.slice(dotIdx + 1);
-    if (STOP_TYPE_NAMES.has(shortName)) return true;
-  }
-
-  return false;
-}
-
 function formatPropertyKey(name: string): string {
   return VALID_IDENTIFIER_RE.test(name) ? name : JSON.stringify(name);
 }
@@ -196,8 +177,64 @@ function isPropertyInheritedFromExternalLibs(prop: ts.Symbol): boolean {
   return decls.every((d) => isDeclarationInExternalLibs(d));
 }
 
+const DEFAULT_ELEMENT_TYPE_RE =
+  /\b(?:React\.)?ElementType<any,\s*keyof\s+(?:JSX\.)?IntrinsicElements>/g;
+
+export function normalizeDisplayType(str: string): string {
+  return str.replace(DEFAULT_ELEMENT_TYPE_RE, "React.ElementType");
+}
+
+const PRIMITIVE_DISPLAY_NAMES = new Set([
+  "string",
+  "number",
+  "boolean",
+  "null",
+  "undefined",
+  "symbol",
+  "bigint",
+  "void",
+  "never",
+  "unknown",
+  "any",
+]);
+
+function isStopTypeName(typeStr: string): boolean {
+  const trimmed = typeStr.trim();
+  if (!trimmed) return false;
+  const genericIdx = trimmed.indexOf("<");
+  const baseName = (
+    genericIdx === -1 ? trimmed : trimmed.slice(0, genericIdx)
+  ).trim();
+  if (STOP_TYPE_NAMES.has(baseName)) {
+    return true;
+  }
+  const dotIdx = baseName.lastIndexOf(".");
+  if (dotIdx !== -1 && STOP_TYPE_NAMES.has(baseName.slice(dotIdx + 1))) {
+    return true;
+  }
+  return false;
+}
+
+function isStopDisplayType(displayBase: string): boolean {
+  const parts = splitTopLevelUnion(displayBase).filter(
+    (p) => p !== "undefined"
+  );
+  if (parts.length === 0) return false;
+  let hasStopType = false;
+  for (const part of parts) {
+    if (isStopTypeName(part)) {
+      hasStopType = true;
+    } else if (!PRIMITIVE_DISPLAY_NAMES.has(part)) {
+      return false;
+    }
+  }
+  return hasStopType;
+}
+
 function getTypeDisplayName(type: ts.Type, checker: ts.TypeChecker): string {
-  return checker.typeToString(type, undefined, ts.TypeFormatFlags.NoTruncation);
+  return normalizeDisplayType(
+    checker.typeToString(type, undefined, ts.TypeFormatFlags.NoTruncation)
+  );
 }
 
 function isStopType(type: ts.Type, checker?: ts.TypeChecker): boolean {
@@ -530,8 +567,9 @@ function formatTypeNode(
     return `[${formattedArgs.join(", ")}]`;
   }
 
-  if (isStopType(type, checker)) {
-    return getTypeDisplayName(type, checker);
+  const displayName = getTypeDisplayName(type, checker);
+  if (isStopType(type, checker) || isStopDisplayType(displayName)) {
+    return displayName;
   }
 
   // Intersection
@@ -696,11 +734,13 @@ export function expandPropType(
   // Flat literal enums already carry all their values in `type.value`.
   if (isEnum) return undefined;
 
-  const displayBase = stripTopLevelUndefined(displayedTypeName);
+  const displayBase = stripTopLevelUndefined(
+    normalizeDisplayType(displayedTypeName)
+  );
 
   // Stop-type union aliases (e.g. `ElementType | undefined`, `Ref<T> | undefined`)
   // lose their `aliasSymbol` when TypeScript flattens `| undefined` into a union.
-  if (isStopTypeName(displayBase)) {
+  if (isStopDisplayType(displayBase)) {
     return undefined;
   }
 

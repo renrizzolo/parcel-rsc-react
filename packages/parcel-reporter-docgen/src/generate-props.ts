@@ -12,6 +12,7 @@ import { fileURLToPath } from "url";
 import {
   compareStrings,
   expandPropType,
+  normalizeDisplayType,
   resolveComponentPropTypes,
   splitTopLevelUnion,
   stripTopLevelUndefined,
@@ -577,10 +578,12 @@ function formatProps(
 
     if (prop.type && prop.type.name) {
       if (typeof prop.type.raw === "string") {
-        prop.type.raw = sortUnionString(prop.type.raw);
+        prop.type.raw = sortUnionString(normalizeDisplayType(prop.type.raw));
       }
 
-      const sortedTypeName = sortUnionString(prop.type.name);
+      const sortedTypeName = sortUnionString(
+        normalizeDisplayType(prop.type.name)
+      );
 
       const resolved = propTypes?.get(propName);
       const expanded =
