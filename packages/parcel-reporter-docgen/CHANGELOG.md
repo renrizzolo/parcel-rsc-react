@@ -1,5 +1,13 @@
 # @renr/parcel-reporter-docgen
 
+## 0.1.0-beta.13
+
+### Patch Changes
+
+- [#61](https://github.com/renrizzolo/parcel-rsc-react/pull/61) [`c7084cd`](https://github.com/renrizzolo/parcel-rsc-react/commit/c7084cd1341d8f0f6475d63f29acb12fbaa09d6e) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Prevent optional flattened stop types like `React.ElementType | undefined` from expanding into the full `JSX.IntrinsicElements` union, and normalize `ElementType<any, keyof IntrinsicElements>` to `React.ElementType`.
+
+- [#60](https://github.com/renrizzolo/parcel-rsc-react/pull/60) [`6f898d4`](https://github.com/renrizzolo/parcel-rsc-react/commit/6f898d4613e3d3c02e20ecb80118b4f7268b7f6d) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Preserve mapped-union key declaration order and format the object shape directly without inventing a synthetic `type Value` alias, prevent optional stop-type union aliases (`ElementType`, `Ref`, etc.) from expanding, invalidate mtime cache when the reporter or `tsconfig.json` changes, and add a `--force` CLI flag.
+
 ## 0.1.0-beta.12
 
 ### Minor Changes
