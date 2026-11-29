@@ -1,15 +1,57 @@
+import fsSync from "fs";
 import fs from "fs/promises";
 import path from "path";
-import { PropItem, withCustomConfig } from "react-docgen-typescript";
+import {
+  type ComponentDoc,
+  type PropItem,
+  withCompilerOptions,
+} from "react-docgen-typescript";
 import { glob } from "tinyglobby";
 import ts from "typescript";
 import { fileURLToPath } from "url";
+import {
+  compareStrings,
+  expandPropType,
+  resolveComponentPropTypes,
+  splitTopLevelUnion,
+  stripTopLevelUndefined,
+  type ExpandedPropType,
+} from "./type-expander.js";
+
+export type { ExpandedPropType };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // cache for watch mode across buildStart events
 const fileMtimeCache = new Map<string, number>();
+
+function loadCompilerOptions(tsconfigPath: string): ts.CompilerOptions {
+  const basePath = path.dirname(tsconfigPath);
+  const { config, error } = ts.readConfigFile(tsconfigPath, (filename) =>
+    fsSync.readFileSync(filename, "utf8")
+  );
+  if (error !== undefined) {
+    throw new Error(
+      `Cannot load custom tsconfig.json from provided path: ${tsconfigPath}, with error code: ${error.code}, message: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`
+    );
+  }
+
+  const parsed = ts.parseJsonConfigFileContent(
+    config,
+    ts.sys,
+    basePath,
+    {},
+    tsconfigPath
+  );
+  if (parsed.errors && parsed.errors.length > 0) {
+    const first = parsed.errors[0]!;
+    throw new Error(
+      `TS${first.code}: ${ts.flattenDiagnosticMessageText(first.messageText, "\n")}`
+    );
+  }
+  return parsed.options;
+}
 
 export async function generateProps(
   pagesPattern: string,
@@ -91,10 +133,12 @@ export async function generateProps(
     ? path.resolve(rootDir, customTsconfigPath)
     : path.resolve(rootDir, "./tsconfig.json");
 
-  const docgenParser = withCustomConfig(resolvedTsconfigPath, {
+  const compilerOptions = loadCompilerOptions(resolvedTsconfigPath);
+  const docgenParser = withCompilerOptions(compilerOptions, {
     shouldExtractLiteralValuesFromEnum: true,
     shouldSortUnions: true,
     savePropValueAsString: true,
+    shouldIncludeExpression: true,
     propFilter: (prop) => {
       if (Array.isArray(prop.declarations) && prop.declarations[0]) {
         const declaration = prop.declarations[0];
@@ -111,7 +155,29 @@ export async function generateProps(
 
   try {
     const absPaths = filesToProcess.map((f) => f.absPath);
-    const allDocs = docgenParser.parse(absPaths);
+    const program = ts.createProgram(absPaths, compilerOptions);
+    const checker = program.getTypeChecker();
+    const allDocs = docgenParser.parseWithProgramProvider(
+      absPaths,
+      () => program
+    );
+
+    const propTypesByDoc = new WeakMap<
+      ComponentDoc,
+      Map<string, { type: ts.Type; locationNode?: ts.Node }>
+    >();
+    const getPropTypesForDoc = (doc: ComponentDoc | undefined) => {
+      if (!doc) return undefined;
+      let cached = propTypesByDoc.get(doc);
+      if (!cached) {
+        cached = resolveComponentPropTypes(
+          doc.expression ?? doc.rootExpression,
+          checker
+        );
+        propTypesByDoc.set(doc, cached);
+      }
+      return cached;
+    };
 
     const docsByFilePath = new Map<string, typeof allDocs>();
     for (const doc of allDocs) {
@@ -150,6 +216,7 @@ export async function generateProps(
 
         // If primaryDoc was created by Object.assign and lost props, recover from base
         let primaryProps = primaryDoc ? primaryDoc.props : {};
+        let primaryPropsDoc: ComponentDoc | undefined = primaryDoc;
         if (assignedInfo.baseIdentifier) {
           const baseDoc = fileDocs.find(
             (d) => d.displayName === assignedInfo.baseIdentifier
@@ -167,6 +234,7 @@ export async function generateProps(
                 Object.keys(primaryProps).length
             ) {
               primaryProps = baseDoc.props;
+              primaryPropsDoc = baseDoc;
             }
           }
         }
@@ -196,7 +264,11 @@ export async function generateProps(
             subcomponents[subName] = {
               name: `${componentName}.${subName}`,
               description: subDoc.description || undefined,
-              props: formatProps(subDoc.props),
+              props: formatProps(
+                subDoc.props,
+                getPropTypesForDoc(subDoc),
+                checker
+              ),
             };
           }
         }
@@ -240,7 +312,7 @@ export async function generateProps(
             subcomponents[subName] = {
               name: `${componentName}.${subName}`,
               description: doc.description || undefined,
-              props: formatProps(doc.props),
+              props: formatProps(doc.props, getPropTypesForDoc(doc), checker),
             };
           }
         }
@@ -266,11 +338,16 @@ export async function generateProps(
             fileDocs.find((d) => Object.keys(d.props).length > 0) ||
             fileDocs[0];
           primaryProps = primaryDoc ? primaryDoc.props : {};
+          primaryPropsDoc = primaryDoc;
         }
 
         const formattedPrimaryProps = promotedRoot
           ? promotedRoot.props
-          : formatProps(primaryProps);
+          : formatProps(
+              primaryProps,
+              getPropTypesForDoc(primaryPropsDoc),
+              checker
+            );
 
         const componentJSON = JSON.stringify(
           {
@@ -304,7 +381,11 @@ export async function generateProps(
 }
 
 // based on https://github.com/mui/base-ui/blob/master/docs/src/components/ReferenceTable/PropsReferenceAccordion.tsx
-function getShortPropType(name: string, type: string) {
+function getShortPropType(
+  name: string,
+  type: string,
+  expanded?: ExpandedPropType
+) {
   if (/^(on|get)[A-Z].*/.test(name)) {
     return { type: "function", detailedType: true };
   }
@@ -321,14 +402,24 @@ function getShortPropType(name: string, type: string) {
     return { type: "ReactElement | function", detailedType: true };
   }
 
+  if (expanded?.kind === "mapped-union") {
+    return {
+      type: expanded.alias ?? "Union",
+      detailedType: true,
+    };
+  }
+
+  const cleanType = stripTopLevelUndefined(type);
+  const topLevelParts = splitTopLevelUnion(cleanType);
+
   if (
     name.endsWith("Ref") ||
     name === "children" ||
-    type === "boolean" ||
-    type === "string" ||
-    type === "number" ||
-    type.indexOf(" | ") === -1 ||
-    (type.split("|").length < 3 && type.length < 30)
+    cleanType === "boolean" ||
+    cleanType === "string" ||
+    cleanType === "number" ||
+    topLevelParts.length <= 1 ||
+    (topLevelParts.length < 3 && cleanType.length < 30)
   ) {
     return { type, detailedType: false };
   }
@@ -336,15 +427,7 @@ function getShortPropType(name: string, type: string) {
   return { type: "Union", detailedType: true };
 }
 
-function compareStrings(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function sortUnionString(str: string): string {
-  if (!str.includes("|")) {
-    return str;
-  }
-
+function splitTopLevelCommas(str: string): string[] {
   const parts: string[] = [];
   let current = "";
   let depthParen = 0;
@@ -363,7 +446,7 @@ function sortUnionString(str: string): string {
       continue;
     }
 
-    if (ch === '"' || ch === "'") {
+    if (ch === '"' || ch === "'" || ch === "`") {
       inQuote = ch;
       current += ch;
       continue;
@@ -380,7 +463,7 @@ function sortUnionString(str: string): string {
     else if (ch === "]") depthBracket = Math.max(0, depthBracket - 1);
 
     if (
-      ch === "|" &&
+      ch === "," &&
       depthParen === 0 &&
       depthAngle === 0 &&
       depthBrace === 0 &&
@@ -394,9 +477,36 @@ function sortUnionString(str: string): string {
   }
 
   parts.push(current.trim());
+  return parts;
+}
+
+function sortGenericTypeArgs(str: string): string {
+  const openIdx = str.indexOf("<");
+  if (openIdx === -1 || !str.endsWith(">")) {
+    return str;
+  }
+
+  const prefix = str.slice(0, openIdx);
+  if (!/^[A-Za-z_$][A-Za-z0-9_$.]*$/.test(prefix)) {
+    return str;
+  }
+
+  const inner = str.slice(openIdx + 1, -1);
+  const args = splitTopLevelCommas(inner).map((arg) => sortUnionString(arg));
+  return `${prefix}<${args.join(", ")}>`;
+}
+
+function sortUnionString(str: string): string {
+  if (!str.includes("|")) {
+    return str;
+  }
+
+  const parts = splitTopLevelUnion(str).map((part) =>
+    sortGenericTypeArgs(part)
+  );
 
   if (parts.length <= 1) {
-    return str;
+    return parts[0] ?? str;
   }
 
   parts.sort((a, b) => {
@@ -408,13 +518,19 @@ function sortUnionString(str: string): string {
   return parts.join(" | ");
 }
 
-function formatProps(rawProps: Record<string, PropItem>) {
-  const props: Record<
-    string,
-    PropItem & {
-      shortPropTypeName: string | null;
-    }
-  > = {};
+type FormattedPropItem = PropItem & {
+  type: PropItem["type"] & {
+    expanded?: ExpandedPropType;
+  };
+  shortPropTypeName: string | null;
+};
+
+function formatProps(
+  rawProps: Record<string, PropItem>,
+  propTypes?: Map<string, { type: ts.Type; locationNode?: ts.Node }>,
+  checker?: ts.TypeChecker
+) {
+  const props: Record<string, FormattedPropItem> = {};
 
   const sortedPropNames = Object.keys(rawProps).sort(compareStrings);
 
@@ -424,31 +540,50 @@ function formatProps(rawProps: Record<string, PropItem>) {
       continue;
     }
 
-    const prop = { ...rawProp } as PropItem & {
-      shortPropTypeName: string | null;
+    const prop: FormattedPropItem = {
+      ...rawProp,
+      type: { ...rawProp.type },
+      shortPropTypeName: null,
     };
 
     if (prop.type && prop.type.name) {
-      prop.type = { ...prop.type };
-
       if (typeof prop.type.raw === "string") {
         prop.type.raw = sortUnionString(prop.type.raw);
       }
 
       const sortedTypeName = sortUnionString(prop.type.name);
+
+      const resolved = propTypes?.get(propName);
+      const expanded =
+        resolved && checker
+          ? expandPropType(
+              resolved.type,
+              prop.type.raw ?? sortedTypeName,
+              prop.type.name === "enum",
+              checker,
+              resolved.locationNode
+            )
+          : undefined;
+
+      if (expanded) {
+        prop.type.expanded = expanded;
+      }
+
       const { type: shortPropTypeName, detailedType } = getShortPropType(
         propName,
-        sortedTypeName
+        sortedTypeName,
+        expanded
       );
 
       const hasExpandedType = Boolean(detailedType);
+      const topLevelParts = splitTopLevelUnion(sortedTypeName);
+      const nonUndefTopLevelCount = topLevelParts.filter(
+        (part) => part !== "undefined"
+      ).length;
 
       prop.type.name =
-        hasExpandedType && sortedTypeName.split("|").length > 3
-          ? sortedTypeName
-              .split("|")
-              .map((line) => `| ${line}\n`)
-              .join("")
+        hasExpandedType && nonUndefTopLevelCount > 3
+          ? topLevelParts.map((line) => `| ${line}\n`).join("")
           : sortedTypeName;
 
       prop.shortPropTypeName = hasExpandedType ? shortPropTypeName : null;

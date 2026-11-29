@@ -171,4 +171,157 @@ describe("generateProps", () => {
       await fs.rm(customOutputPath, { recursive: true, force: true });
     }
   });
+
+  it("should expand generic mapped-union, alias, and utility types without splitting nested unions", async () => {
+    const tmpDir = path.join(exampleDir, ".tmp-complex-types");
+    const srcDir = path.join(tmpDir, "src");
+    const outDir = path.join(tmpDir, "dist");
+    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.mkdir(srcDir, { recursive: true });
+
+    try {
+      await fs.writeFile(
+        path.join(tmpDir, "tsconfig.json"),
+        JSON.stringify(
+          {
+            compilerOptions: {
+              jsx: "react-jsx",
+              strict: true,
+              esModuleInterop: true,
+            },
+          },
+          null,
+          2
+        ),
+        "utf-8"
+      );
+
+      await fs.writeFile(
+        path.join(srcDir, "ComplexComponent.tsx"),
+        `import React from "react";
+
+export type SlotKey = "alpha" | "beta" | "gamma";
+export type MappedValue<Value, K extends string = SlotKey> =
+  | Value
+  | { [P in "base" | K]?: Value };
+
+export type Edge = "top" | "right" | "bottom" | "left";
+export type EdgeOption = boolean | Edge | "all" | Edge[];
+export type Mode = "auto" | "light" | "dark";
+
+export interface ComplexComponentProps {
+  /** Aligns items with scalar or per-slot overrides. */
+  align?: MappedValue<"stretch" | "center" | "start" | "end" | "baseline">;
+  /** Subset of keys for mapped value. */
+  compact?: MappedValue<number, "alpha" | "beta">;
+  /** Union alias with array branch. */
+  edge?: EdgeOption;
+  /** Readonly array of alias. */
+  modes?: readonly Mode[];
+  /** Partial record preserving ReactNode stop-type. */
+  labels?: Partial<Record<Mode, React.ReactNode>>;
+  /** Callback prop. */
+  onSelect?: (mode: Mode) => void;
+}
+
+export function ComplexComponent(_props: ComplexComponentProps) {
+  return <div />;
+}
+`,
+        "utf-8"
+      );
+
+      await generateProps("src/**/*.tsx", tmpDir, outDir, () => {});
+
+      const jsonPath = path.join(outDir, "ComplexComponent.json");
+      const doc = JSON.parse(await fs.readFile(jsonPath, "utf-8"));
+      const props = doc.props;
+
+      // 1. Mapped-union literal values: no mangled leading "|" and factored expansion
+      expect(props.align.type.name).toBe(
+        'MappedValue<"baseline" | "center" | "end" | "start" | "stretch", SlotKey> | undefined'
+      );
+      expect(props.align.shortPropTypeName).toBe("MappedValue");
+      expect(props.align.type.expanded).toEqual({
+        kind: "mapped-union",
+        alias: "MappedValue",
+        values: ['"baseline"', '"center"', '"end"', '"start"', '"stretch"'],
+        valueType: '"baseline" | "center" | "end" | "start" | "stretch"',
+        keys: ["alpha", "base", "beta", "gamma"],
+        formatted: [
+          'type Value = "baseline" | "center" | "end" | "start" | "stretch";',
+          "",
+          "Value | {",
+          "  alpha?: Value;",
+          "  base?: Value;",
+          "  beta?: Value;",
+          "  gamma?: Value;",
+          "}",
+        ].join("\n"),
+      });
+
+      // 2. Mapped-union with primitive scalar & key subset (inlined directly, no values array)
+      expect(props.compact.type.expanded).toEqual({
+        kind: "mapped-union",
+        alias: "MappedValue",
+        valueType: "number",
+        keys: ["alpha", "base", "beta"],
+        formatted: [
+          "number | {",
+          "  alpha?: number;",
+          "  base?: number;",
+          "  beta?: number;",
+          "}",
+        ].join("\n"),
+      });
+
+      // 3. Union alias with array branch
+      expect(props.edge.type.name).toBe("EdgeOption | undefined");
+      expect(props.edge.type.expanded).toEqual({
+        kind: "union",
+        formatted: [
+          '| "all"',
+          '| "bottom"',
+          '| "left"',
+          '| "right"',
+          '| "top"',
+          '| ("bottom" | "left" | "right" | "top")[]',
+          "| boolean",
+        ].join("\n"),
+      });
+
+      // 4. Readonly array of alias preserves `readonly`
+      expect(props.modes.type.name).toBe("readonly Mode[] | undefined");
+      expect(props.modes.shortPropTypeName).toBeNull();
+      expect(props.modes.type.expanded).toEqual({
+        kind: "alias",
+        formatted: 'readonly ("auto" | "dark" | "light")[]',
+      });
+
+      // 5. Partial<Record<Mode, ReactNode>> expands keys while preserving ReactNode
+      expect(props.labels.type.name).toBe(
+        "Partial<Record<Mode, ReactNode>> | undefined"
+      );
+      expect(props.labels.shortPropTypeName).toBeNull();
+      expect(props.labels.type.expanded).toEqual({
+        kind: "object",
+        formatted: [
+          "{",
+          "  auto?: ReactNode;",
+          "  dark?: ReactNode;",
+          "  light?: ReactNode;",
+          "}",
+        ].join("\n"),
+      });
+
+      // 6. Callback prop expands parameter alias when helpful
+      expect(props.onSelect.shortPropTypeName).toBe("function");
+      expect(props.onSelect.type.expanded).toEqual({
+        kind: "function",
+        formatted: '(mode: "auto" | "dark" | "light") => void',
+      });
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
