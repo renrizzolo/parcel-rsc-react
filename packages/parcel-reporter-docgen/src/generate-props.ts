@@ -54,12 +54,28 @@ function loadCompilerOptions(tsconfigPath: string): ts.CompilerOptions {
   return parsed.options;
 }
 
+async function getMaxExistingMtimeMs(paths: string[]): Promise<number> {
+  let maxMtime = 0;
+  for (const targetPath of paths) {
+    try {
+      const stat = await fs.stat(targetPath);
+      if (stat.mtimeMs > maxMtime) {
+        maxMtime = stat.mtimeMs;
+      }
+    } catch {
+      // ignore missing paths
+    }
+  }
+  return maxMtime;
+}
+
 export async function generateProps(
   pagesPattern: string,
   rootDir: string,
   outputPath: string = "docgen",
   log: (...args: unknown[]) => void = console.log,
-  customTsconfigPath?: string
+  customTsconfigPath?: string,
+  force: boolean = false
 ) {
   const files = (
     await glob(pagesPattern, {
@@ -74,6 +90,19 @@ export async function generateProps(
 
   const resolvedOutputPath = path.resolve(rootDir, outputPath);
   await fs.mkdir(resolvedOutputPath, { recursive: true });
+
+  const resolvedTsconfigPath = customTsconfigPath
+    ? path.resolve(rootDir, customTsconfigPath)
+    : path.resolve(rootDir, "./tsconfig.json");
+
+  const ext = path.extname(__filename);
+  const dependencyMtimeMs = force
+    ? 0
+    : await getMaxExistingMtimeMs([
+        resolvedTsconfigPath,
+        __filename,
+        path.join(__dirname, `type-expander${ext}`),
+      ]);
 
   const filesToProcess: {
     relFile: string;
@@ -91,20 +120,24 @@ export async function generateProps(
 
     try {
       const sourceStat = await fs.stat(filePath);
-      const cachedMtime = fileMtimeCache.get(filePath);
+      const requiredMtimeMs = Math.max(sourceStat.mtimeMs, dependencyMtimeMs);
+      const cacheKey = `${filePath}\0${outputFilePath}`;
+      const cachedMtime = fileMtimeCache.get(cacheKey);
 
       let isUpToDate = false;
-      try {
-        const outStat = await fs.stat(outputFilePath);
-        if (
-          (cachedMtime !== undefined && cachedMtime === sourceStat.mtimeMs) ||
-          outStat.mtimeMs >= sourceStat.mtimeMs
-        ) {
-          isUpToDate = true;
-          fileMtimeCache.set(filePath, sourceStat.mtimeMs);
+      if (!force) {
+        try {
+          const outStat = await fs.stat(outputFilePath);
+          if (
+            (cachedMtime !== undefined && cachedMtime === requiredMtimeMs) ||
+            outStat.mtimeMs >= requiredMtimeMs
+          ) {
+            isUpToDate = true;
+            fileMtimeCache.set(cacheKey, requiredMtimeMs);
+          }
+        } catch {
+          // output file does not exist
         }
-      } catch {
-        // output file does not exist
       }
 
       if (isUpToDate) {
@@ -116,7 +149,7 @@ export async function generateProps(
         absPath: filePath,
         componentName,
       });
-      fileMtimeCache.set(filePath, sourceStat.mtimeMs);
+      fileMtimeCache.set(cacheKey, requiredMtimeMs);
     } catch {
       // source file not accessible
     }
@@ -129,10 +162,6 @@ export async function generateProps(
   log(
     `Found ${filesToProcess.length} changed file(s) for pattern: ${pagesPattern}`
   );
-
-  const resolvedTsconfigPath = customTsconfigPath
-    ? path.resolve(rootDir, customTsconfigPath)
-    : path.resolve(rootDir, "./tsconfig.json");
 
   const compilerOptions = loadCompilerOptions(resolvedTsconfigPath);
   const docgenParser = withCompilerOptions(compilerOptions, {

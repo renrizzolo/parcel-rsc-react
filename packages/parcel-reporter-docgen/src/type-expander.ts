@@ -156,10 +156,6 @@ function sortUnionMembers(members: string[]): string[] {
   });
 }
 
-function sortMappedKeys(keys: { name: string; optional: boolean }[]) {
-  return [...keys].sort((a, b) => compareStrings(a.name, b.name));
-}
-
 function formatPropertyKey(name: string): string {
   return VALID_IDENTIFIER_RE.test(name) ? name : JSON.stringify(name);
 }
@@ -409,9 +405,8 @@ function getPropType(
 }
 
 /**
- * Detects the structural `Value | { [K in Keys]?: Value }` pattern
- * (e.g. `ResponsiveValue<Value, BP>`), returning factored metadata without
- * repeating `Value` for every key.
+ * Detects the structural `T | { [K in Keys]?: T }` pattern, returning the
+ * scalar `valueType`, declaration-ordered keys, and formatted object shape.
  */
 function detectMappedUnion(
   rawType: ts.Type,
@@ -484,7 +479,6 @@ function detectMappedUnion(
     });
   }
 
-  const orderedKeys = sortMappedKeys(keyEntries);
   const valueType = scalarKey;
 
   const cleanRaw = stripTopLevelUndefined(rawTypeName);
@@ -492,23 +486,18 @@ function detectMappedUnion(
   const aliasMatch = /^([A-Za-z_$][A-Za-z0-9_$]*)<.+>$/.exec(cleanRaw);
   const alias = aliasFromSymbol ?? aliasMatch?.[1];
 
-  const useFactor = scalarMembers.length > 1 || valueType.length > 16;
-  const valueRef = useFactor ? "Value" : valueType;
-  const objectLines = orderedKeys.map(
+  const objectLines = keyEntries.map(
     ({ name, optional }) =>
-      `  ${formatPropertyKey(name)}${optional ? "?" : ""}: ${valueRef};`
+      `  ${formatPropertyKey(name)}${optional ? "?" : ""}: ${valueType};`
   );
-  const objectBlock = `{\n${objectLines.join("\n")}\n}`;
-  const formatted = useFactor
-    ? `type Value = ${valueType};\n\nValue | ${objectBlock}`
-    : `${valueType} | ${objectBlock}`;
+  const formatted = `{\n${objectLines.join("\n")}\n}`;
 
   return {
     kind: "mapped-union",
     ...(alias ? { alias } : {}),
     ...(allLiterals ? { values: scalarMembers } : {}),
     valueType,
-    keys: orderedKeys.map((k) => k.name),
+    keys: keyEntries.map((k) => k.name),
     formatted,
   };
 }
@@ -745,9 +734,19 @@ export function expandPropType(
   // Flat literal enums already carry all their values in `type.value`.
   if (isEnum) return undefined;
 
+  const displayBase = stripTopLevelUndefined(
+    normalizeDisplayType(displayedTypeName)
+  );
+
+  // Stop-type union aliases (e.g. `ElementType | undefined`, `Ref<T> | undefined`)
+  // lose their `aliasSymbol` when TypeScript flattens `| undefined` into a union.
+  if (isStopDisplayType(displayBase)) {
+    return undefined;
+  }
+
   const propType = rawPropType.getConstraint() ?? rawPropType;
 
-  // 1. Structural `Value | { [K in Keys]?: Value }` (e.g. ResponsiveValue<V, BP>)
+  // 1. Structural `T | { [K in Keys]?: T }` mapped union
   const mappedUnion = detectMappedUnion(
     propType,
     displayedTypeName,
@@ -768,15 +767,7 @@ export function expandPropType(
   const coreType =
     nonUndefMembers.length === 1 ? nonUndefMembers[0]! : propType;
 
-  const displayBase = stripTopLevelUndefined(
-    normalizeDisplayType(displayedTypeName)
-  );
-
-  if (
-    isPrimitiveOrIntrinsic(coreType) ||
-    isStopType(coreType, checker) ||
-    isStopDisplayType(displayBase)
-  ) {
+  if (isPrimitiveOrIntrinsic(coreType) || isStopType(coreType, checker)) {
     return undefined;
   }
 

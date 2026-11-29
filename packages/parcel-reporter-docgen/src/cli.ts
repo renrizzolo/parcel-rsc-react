@@ -64,6 +64,7 @@ async function main() {
       output: { type: "string", short: "o" },
       tsconfig: { type: "string", short: "t" },
       root: { type: "string", short: "r" },
+      force: { type: "boolean", short: "f", default: false },
     },
     strict: false,
   });
@@ -91,6 +92,8 @@ async function main() {
     rcConfig?.tsconfig ??
     pkgConfig?.[origin]?.tsconfig;
 
+  const force = values.force === true;
+
   if (!source) {
     throw new Error(
       `No "${origin}" source found in .parcelrc or package.json.`
@@ -102,7 +105,8 @@ async function main() {
     rootDir,
     output || "docgen",
     (...args) => console.info(args.join(" ")),
-    tsconfig
+    tsconfig,
+    force
   );
 }
 
