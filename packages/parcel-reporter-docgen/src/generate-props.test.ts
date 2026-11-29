@@ -452,4 +452,102 @@ export function GenericLink<E extends React.ElementType = "a">(
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("should exclude lowercase helper functions, hooks, and recipes from compound subcomponents", async () => {
+    const tmpDir = path.join(exampleDir, ".tmp-non-components");
+    const srcDir = path.join(tmpDir, "src");
+    const outDir = path.join(tmpDir, "dist");
+    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.mkdir(srcDir, { recursive: true });
+
+    try {
+      await fs.writeFile(
+        path.join(tmpDir, "tsconfig.json"),
+        JSON.stringify(
+          {
+            compilerOptions: {
+              jsx: "react-jsx",
+              strict: true,
+              esModuleInterop: true,
+            },
+          },
+          null,
+          2
+        ),
+        "utf-8"
+      );
+
+      await fs.writeFile(
+        path.join(srcDir, "Widget.tsx"),
+        `import React from "react";
+
+export function getInitials(name?: string): string {
+  return name ? name.slice(0, 2).toUpperCase() : "";
+}
+
+export function useWidget(): { open: boolean } {
+  return { open: false };
+}
+
+export const widgetRecipe = (_opts?: { size?: "sm" | "md" }) => "widget";
+
+export interface WidgetRootProps {
+  label?: string;
+}
+
+export function Root({ label }: WidgetRootProps) {
+  return <div>{label}</div>;
+}
+
+export interface WidgetItemProps {
+  active?: boolean;
+}
+
+export function Item({ active }: WidgetItemProps) {
+  return <span data-active={active} />;
+}
+`,
+        "utf-8"
+      );
+
+      await fs.writeFile(
+        path.join(srcDir, "AssignedWidget.tsx"),
+        `import React from "react";
+
+export function formatLabel(value?: string): string {
+  return value ?? "";
+}
+
+export function AssignedWidgetBase({ label }: { label?: string }) {
+  return <div>{label}</div>;
+}
+
+export function AssignedWidgetPart({ active }: { active?: boolean }) {
+  return <span data-active={active} />;
+}
+
+export const AssignedWidget = Object.assign(AssignedWidgetBase, {
+  Part: AssignedWidgetPart,
+  formatLabel,
+});
+`,
+        "utf-8"
+      );
+
+      await generateProps("src/**/*.tsx", tmpDir, outDir, () => {});
+
+      const widgetDoc = JSON.parse(
+        await fs.readFile(path.join(outDir, "Widget.json"), "utf-8")
+      );
+      expect(widgetDoc.props.label).toBeDefined();
+      expect(Object.keys(widgetDoc.subcomponents)).toEqual(["Item"]);
+
+      const assignedDoc = JSON.parse(
+        await fs.readFile(path.join(outDir, "AssignedWidget.json"), "utf-8")
+      );
+      expect(Object.keys(assignedDoc.subcomponents)).toEqual(["Part"]);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
