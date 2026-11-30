@@ -1,5 +1,13 @@
 # @renr/parcel-reporter-rsc-router
 
+## 1.0.0-beta.21
+
+### Patch Changes
+
+- [#66](https://github.com/renrizzolo/parcel-rsc-react/pull/66) [`5c87a3f`](https://github.com/renrizzolo/parcel-rsc-react/commit/5c87a3f7be73c8d0f68786abb67531d7d7ca109a) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Parallelize dynamic page module imports with `Promise.all` in the generated server prerender footer, pre-create output directories once, and prerender routes and HTML/RSC streams concurrently (with a configurable `concurrency` option defaulting to `6` and early worker abort on error).
+- Updated dependencies [[`5c87a3f`](https://github.com/renrizzolo/parcel-rsc-react/commit/5c87a3f7be73c8d0f68786abb67531d7d7ca109a)]:
+  - @renr/parcel-rsc-router@1.0.0-beta.14
+
 ## 1.0.0-beta.20
 
 ### Major Changes

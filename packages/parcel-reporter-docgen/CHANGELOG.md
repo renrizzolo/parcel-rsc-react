@@ -1,5 +1,11 @@
 # @renr/parcel-reporter-docgen
 
+## 0.1.0-beta.15
+
+### Patch Changes
+
+- [#66](https://github.com/renrizzolo/parcel-rsc-react/pull/66) [`471ff95`](https://github.com/renrizzolo/parcel-rsc-react/commit/471ff950b16c26de791b16fb63bcd2c2d5dd24ad) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Short-circuit `build_start` with a native Rust glob and `mtime` freshness check so the reporter skips spawning Node.js and loading TypeScript when all generated docgen JSON outputs are already up-to-date.
+
 ## 0.1.0-beta.14
 
 ### Patch Changes
