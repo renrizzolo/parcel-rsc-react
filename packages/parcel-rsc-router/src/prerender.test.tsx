@@ -247,4 +247,49 @@ describe("prerenderStaticSite", () => {
     expect(components).toContain(LayoutA);
     expect(components).toContain(LayoutB);
   });
+
+  it("renders only routes specified in onlyRoutes while keeping full pages list in props", async () => {
+    const outDir = await fs.mkdtemp(path.join(os.tmpdir(), "rsc-prerender-"));
+    tempDirs.push(outDir);
+
+    const PageA: ComponentType<PageProps> & { bootstrapScript?: string } = ({
+      currentPage,
+    }) => <div>{currentPage.name}</div>;
+    PageA.bootstrapScript = 'import("/client/a.js")';
+
+    const PageB: ComponentType<PageProps> & { bootstrapScript?: string } = ({
+      currentPage,
+    }) => <div>{currentPage.name}</div>;
+    PageB.bootstrapScript = 'import("/client/b.js")';
+
+    await prerenderStaticSite({
+      routes: [
+        { path: "/", slug: "index", html: "/index.html", rsc: "/index.rsc" },
+        {
+          path: "/other",
+          slug: "other",
+          html: "/other.html",
+          rsc: "/other.rsc",
+        },
+      ],
+      pages: {
+        "/index.html": { default: PageA },
+        "/other.html": { default: PageB },
+      },
+      onlyRoutes: ["/other.html"],
+      outDir,
+      staticDir: path.join(outDir, "nonexistent-static"),
+    });
+
+    expect(renderHTMLMock).toHaveBeenCalledTimes(1);
+    const renderedElement = renderHTMLMock.mock.calls[0]?.[0] as {
+      props?: PageProps;
+    };
+    expect(renderedElement?.props?.currentPage.url).toBe("/other.html");
+    expect(renderedElement?.props?.pages).toHaveLength(2);
+    await expect(
+      fs.access(path.join(outDir, "other.html"))
+    ).resolves.toBeUndefined();
+    await expect(fs.access(path.join(outDir, "index.html"))).rejects.toThrow();
+  });
 });

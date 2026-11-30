@@ -54,7 +54,7 @@ Why both? Parcel `.parcelrc` lists plugins by the pipeline stage they participat
 
 1. **`build_start` (Reporter)**: scans `src/pages/**/*` and writes the clean, typed `routes.ts` to disk before bundling.
 2. **`transform` on `routes.ts` (Transformer)**: runs **only** in the `ReactServer` environment to append an in-memory `prerenderStaticSite` + parallel `Promise.all` dynamic `import(...)` bootstrap footer, leaving `routes.ts` clean on disk and untouched for `ReactClient` imports.
-3. **`build_success` (Reporter)**: runs the built `ReactServer` `routes.js` bundle with `PARCEL_RSC_PRERENDER=1` to write static `.html` and `.rsc` files to your target `distDir`.
+3. **`build_success` (Reporter)**: runs the built `ReactServer` `routes.js` bundle to write static `.html` and `.rsc` files to your target `distDir`. In development mode, it reuses a persistent Node worker (using `module.registerHooks` to cache-bust rebuilt bundles while keeping externalized `node_modules` warm) and incrementally re-prerenders only the changed page route(s) when a single page changes, falling back to a full prerender whenever shared code, layouts, or client assets change.
 
 ### 2. Configure `package.json`
 

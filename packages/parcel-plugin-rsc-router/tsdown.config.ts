@@ -1,7 +1,7 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-  entry: ["./src/index.ts", "./src/cli.ts"],
+  entry: ["./src/index.ts", "./src/cli.ts", "./src/prerender-worker.ts"],
   target: "es2018",
   dts: true,
   unbundle: true,

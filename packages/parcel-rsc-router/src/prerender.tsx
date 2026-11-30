@@ -18,6 +18,11 @@ export interface PrerenderOptions {
   staticDir?: string;
   /** Maximum number of routes to prerender concurrently. Defaults to 6. */
   concurrency?: number;
+  /**
+   * Optional subset of `route.html` paths (e.g. `["/components/button.html"]`) to render.
+   * All routes are still included in `pageProps.pages` so navigation/sidebars stay complete.
+   */
+  onlyRoutes?: string[];
 }
 
 function hasBootstrapScript(
@@ -103,13 +108,26 @@ export async function prerenderStaticSite({
     : path.resolve(process.cwd(), "dist"),
   staticDir = path.resolve(process.cwd(), "static"),
   concurrency = 6,
+  onlyRoutes,
 }: PrerenderOptions): Promise<void> {
   await fs.mkdir(outDir, { recursive: true });
 
-  try {
-    await fs.cp(staticDir, outDir, { recursive: true });
-  } catch {
-    // ignore if staticDir doesn't exist
+  const resolvedOnlyRoutes =
+    onlyRoutes ??
+    (process.env.PARCEL_RSC_ONLY_ROUTES
+      ? (JSON.parse(process.env.PARCEL_RSC_ONLY_ROUTES) as string[])
+      : undefined);
+  const onlyRouteSet =
+    resolvedOnlyRoutes && resolvedOnlyRoutes.length > 0
+      ? new Set(resolvedOnlyRoutes)
+      : undefined;
+
+  if (!onlyRouteSet) {
+    try {
+      await fs.cp(staticDir, outDir, { recursive: true });
+    } catch {
+      // ignore if staticDir doesn't exist
+    }
   }
 
   const allPages: Page[] = routes.map((route) => {
@@ -156,8 +174,10 @@ export async function prerenderStaticSite({
     }
   }
 
-  const activeRoutes = routes.filter((route) =>
-    Boolean(pages[route.html]?.default)
+  const activeRoutes = routes.filter(
+    (route) =>
+      Boolean(pages[route.html]?.default) &&
+      (!onlyRouteSet || onlyRouteSet.has(route.html))
   );
 
   // Pre-create all unique output subdirectories once up front.
