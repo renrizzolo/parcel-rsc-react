@@ -302,6 +302,17 @@ fn normalize_lexical_path(base: &Path, path: impl AsRef<Path>) -> PathBuf {
   resolved
 }
 
+fn normalize_ext_glob(pattern: &str) -> String {
+  if let Some(start) = pattern.find(".(")
+    && let Some(end_offset) = pattern[start + 2..].find(')')
+  {
+    let end = start + 2 + end_offset;
+    let inner = pattern[start + 2..end].replace('|', ",");
+    return format!("{}.{{{}}}{}", &pattern[..start], inner, &pattern[end + 1..]);
+  }
+  pattern.to_owned()
+}
+
 fn split_glob_dir_and_pattern(pattern: &str) -> (String, String) {
   let magic_chars = ['*', '?', '{', '['];
   let magic_idx = pattern
@@ -316,10 +327,10 @@ fn split_glob_dir_and_pattern(pattern: &str) -> (String, String) {
     } else {
       prefix[..sep_idx].to_owned()
     };
-    let sub = pattern[sep_idx + 1..].replace('\\', "/");
+    let sub = normalize_ext_glob(&pattern[sep_idx + 1..].replace('\\', "/"));
     (dir, sub)
   } else {
-    (String::new(), pattern.replace('\\', "/"))
+    (String::new(), normalize_ext_glob(&pattern.replace('\\', "/")))
   }
 }
 
@@ -488,5 +499,30 @@ mod tests {
     ));
 
     let _ = fs::remove_dir_all(&base);
+  }
+
+  #[test]
+  fn test_split_glob_and_normalize_paths_with_parent_and_braces() {
+    assert_eq!(
+      split_glob_dir_and_pattern("../../packages/core/src/components/*.{ts,tsx}"),
+      (
+        "../../packages/core/src/components".to_owned(),
+        "*.{ts,tsx}".to_owned()
+      )
+    );
+    assert_eq!(
+      split_glob_dir_and_pattern("src/components/**/*.?(ts|tsx)"),
+      ("src/components".to_owned(), "**/*.?(ts|tsx)".to_owned())
+    );
+    assert_eq!(
+      split_glob_dir_and_pattern("src/components/**/*.(ts|tsx)"),
+      ("src/components".to_owned(), "**/*.{ts,tsx}".to_owned())
+    );
+
+    let root = Path::new("/repo/apps/docs");
+    assert_eq!(
+      normalize_lexical_path(root, "../../packages/core/src/components"),
+      PathBuf::from("/repo/packages/core/src/components")
+    );
   }
 }
