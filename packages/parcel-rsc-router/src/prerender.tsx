@@ -16,6 +16,8 @@ export interface PrerenderOptions {
   bootstrapComponent?: ComponentType;
   outDir?: string;
   staticDir?: string;
+  /** Maximum number of routes to prerender concurrently. Defaults to 6. */
+  concurrency?: number;
 }
 
 function hasBootstrapScript(
@@ -100,6 +102,7 @@ export async function prerenderStaticSite({
     ? path.resolve(process.env.PARCEL_RSC_OUT_DIR)
     : path.resolve(process.cwd(), "dist"),
   staticDir = path.resolve(process.cwd(), "static"),
+  concurrency = 6,
 }: PrerenderOptions): Promise<void> {
   await fs.mkdir(outDir, { recursive: true });
 
@@ -153,9 +156,23 @@ export async function prerenderStaticSite({
     }
   }
 
-  for (const route of routes) {
+  const activeRoutes = routes.filter((route) =>
+    Boolean(pages[route.html]?.default)
+  );
+
+  // Pre-create all unique output subdirectories once up front.
+  const dirsToCreate = new Set<string>();
+  for (const route of activeRoutes) {
+    dirsToCreate.add(path.dirname(path.join(outDir, route.html.slice(1))));
+    dirsToCreate.add(path.dirname(path.join(outDir, route.rsc.slice(1))));
+  }
+  await Promise.all(
+    Array.from(dirsToCreate, (dir) => fs.mkdir(dir, { recursive: true }))
+  );
+
+  const renderRoute = async (route: RouteData): Promise<void> => {
     const mod = pages[route.html];
-    if (!mod?.default) continue;
+    if (!mod?.default) return;
 
     const { default: PageComponent, tableOfContents, ...exports } = mod;
     const currentPage: PageProps["currentPage"] = {
@@ -186,19 +203,39 @@ export async function prerenderStaticSite({
         fallbackBootstrap;
     }
 
-    const htmlStream = await renderHTML(element, {
-      component: componentWithBootstrap,
-    });
-    const html = await new Response(htmlStream).text();
-
-    const rscStream = renderRSC(element);
-    const rsc = await new Response(rscStream).text();
-
     const htmlFilePath = path.join(outDir, route.html.slice(1));
     const rscFilePath = path.join(outDir, route.rsc.slice(1));
 
-    await fs.mkdir(path.dirname(htmlFilePath), { recursive: true });
-    await fs.writeFile(htmlFilePath, html, "utf-8");
-    await fs.writeFile(rscFilePath, rsc, "utf-8");
-  }
+    const [html, rsc] = await Promise.all([
+      renderHTML(element, { component: componentWithBootstrap }).then(
+        (htmlStream) => new Response(htmlStream).text()
+      ),
+      new Response(renderRSC(element)).text(),
+    ]);
+
+    await Promise.all([
+      fs.writeFile(htmlFilePath, html, "utf-8"),
+      fs.writeFile(rscFilePath, rsc, "utf-8"),
+    ]);
+  };
+
+  const workerCount = Math.max(1, Math.min(concurrency, activeRoutes.length));
+  let nextIndex = 0;
+  let aborted = false;
+
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!aborted && nextIndex < activeRoutes.length) {
+      const route = activeRoutes[nextIndex++];
+      if (route) {
+        try {
+          await renderRoute(route);
+        } catch (err) {
+          aborted = true;
+          throw err;
+        }
+      }
+    }
+  });
+
+  await Promise.all(workers);
 }

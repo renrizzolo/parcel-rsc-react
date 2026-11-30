@@ -485,11 +485,13 @@ pub fn format_routes_server_footer(
       .any(|ext| file.ends_with(ext));
     let spec = relative_import_specifier(host_dir, &page_abs, is_ts_or_js);
     let html_key = convert_file_path_to_type(file, "html");
-    entries.push(format!("        \"{html_key}\": await import(\"{spec}\"),"));
+    entries.push(format!(
+      "      import(\"{spec}\").then((m) => [\"{html_key}\", m]),"
+    ));
   }
 
   format!(
-    "import {{ prerenderStaticSite as __prerenderStaticSite }} from \"{ROUTER_PACKAGE_NAME}/prerender\";\n\nif (\n  typeof process !== \"undefined\" &&\n  process.env?.PARCEL_RSC_PRERENDER === \"1\" &&\n  !Reflect.get(globalThis, \"__PARCEL_RSC_PRERENDERED__\")\n) {{\n  Reflect.set(globalThis, \"__PARCEL_RSC_PRERENDERED__\", true);\n  (async () => {{\n    await __prerenderStaticSite({{\n      routes: flatRoutes,\n      pages: {{\n{}\n      }},\n    }});\n    process.exit(0);\n  }})().catch((err) => {{\n    console.error(err);\n    process.exit(1);\n  }});\n}}\n",
+    "import {{ prerenderStaticSite as __prerenderStaticSite }} from \"{ROUTER_PACKAGE_NAME}/prerender\";\n\nif (\n  typeof process !== \"undefined\" &&\n  process.env?.PARCEL_RSC_PRERENDER === \"1\" &&\n  !Reflect.get(globalThis, \"__PARCEL_RSC_PRERENDERED__\")\n) {{\n  Reflect.set(globalThis, \"__PARCEL_RSC_PRERENDERED__\", true);\n  (async () => {{\n    const __pageEntries = await Promise.all([\n{}\n    ]);\n    await __prerenderStaticSite({{\n      routes: flatRoutes,\n      pages: Object.fromEntries(__pageEntries),\n    }});\n    process.exit(0);\n  }})().catch((err) => {{\n    console.error(err);\n    process.exit(1);\n  }});\n}}\n",
     entries.join("\n")
   )
 }
@@ -1020,8 +1022,12 @@ mod tests {
     assert!(!content.contains("await import(\"../../routes.js\")"));
     assert!(!content.contains("as Record<"));
     assert!(content.contains("Reflect.get(globalThis, \"__PARCEL_RSC_PRERENDERED__\")"));
-    assert!(content.contains("\"/index.html\": await import(\"./src/pages/index.js\"),"));
-    assert!(content.contains("\"/mdx-page.html\": await import(\"./src/pages/mdx-page.mdx\"),"));
+    assert!(content.contains("await Promise.all(["));
+    assert!(content.contains("import(\"./src/pages/index.js\").then((m) => [\"/index.html\", m]),"));
+    assert!(content.contains(
+      "import(\"./src/pages/mdx-page.mdx\").then((m) => [\"/mdx-page.html\", m]),"
+    ));
+    assert!(content.contains("pages: Object.fromEntries(__pageEntries),"));
   }
 
   #[test]

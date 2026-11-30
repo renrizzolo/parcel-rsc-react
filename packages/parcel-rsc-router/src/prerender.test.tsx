@@ -202,4 +202,49 @@ describe("prerenderStaticSite", () => {
     expect(renderHTMLMock.mock.calls[0]?.[1]?.component).toBe(Layout);
     expect(renderHTMLMock.mock.calls[1]?.[1]?.component).toBe(Layout);
   });
+
+  it("preserves distinct bootstrapScript layouts across pages", async () => {
+    const outDir = await fs.mkdtemp(path.join(os.tmpdir(), "rsc-prerender-"));
+    tempDirs.push(outDir);
+
+    const LayoutA: ComponentType<{ children?: React.ReactNode }> & {
+      bootstrapScript?: string;
+    } = ({ children }) => <main>{children}</main>;
+    LayoutA.bootstrapScript = 'import("/client/layout-a.js")';
+
+    const LayoutB: ComponentType<{ children?: React.ReactNode }> & {
+      bootstrapScript?: string;
+    } = ({ children }) => <section>{children}</section>;
+    LayoutB.bootstrapScript = 'import("/client/layout-b.js")';
+
+    const PageA = ({ currentPage }: PageProps) => (
+      <LayoutA>{currentPage.name}</LayoutA>
+    );
+    const PageB = ({ currentPage }: PageProps) => (
+      <LayoutB>{currentPage.name}</LayoutB>
+    );
+
+    await prerenderStaticSite({
+      routes: [
+        { path: "/", slug: "index", html: "/index.html", rsc: "/index.rsc" },
+        {
+          path: "/other",
+          slug: "other",
+          html: "/other.html",
+          rsc: "/other.rsc",
+        },
+      ],
+      pages: {
+        "/index.html": { default: PageA },
+        "/other.html": { default: PageB },
+      },
+      outDir,
+      staticDir: path.join(outDir, "nonexistent-static"),
+    });
+
+    expect(renderHTMLMock).toHaveBeenCalledTimes(2);
+    const components = renderHTMLMock.mock.calls.map((c) => c[1]?.component);
+    expect(components).toContain(LayoutA);
+    expect(components).toContain(LayoutB);
+  });
 });
