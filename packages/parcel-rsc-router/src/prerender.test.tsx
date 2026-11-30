@@ -203,44 +203,48 @@ describe("prerenderStaticSite", () => {
     expect(renderHTMLMock.mock.calls[1]?.[1]?.component).toBe(Layout);
   });
 
-  it("reuses discovered fallbackBootstrap without probing subsequent wrapped pages", async () => {
+  it("preserves distinct bootstrapScript layouts across pages", async () => {
     const outDir = await fs.mkdtemp(path.join(os.tmpdir(), "rsc-prerender-"));
     tempDirs.push(outDir);
 
-    const Layout: ComponentType<{ children?: React.ReactNode }> & {
+    const LayoutA: ComponentType<{ children?: React.ReactNode }> & {
       bootstrapScript?: string;
     } = ({ children }) => <main>{children}</main>;
-    Layout.bootstrapScript = 'import("/client/layout.js")';
+    LayoutA.bootstrapScript = 'import("/client/layout-a.js")';
 
-    const FirstPage = vi.fn(({ currentPage }: PageProps) => (
-      <Layout>{currentPage.name}</Layout>
-    ));
-    const SecondPage = vi.fn(({ currentPage }: PageProps) => (
-      <Layout>{currentPage.name}</Layout>
-    ));
+    const LayoutB: ComponentType<{ children?: React.ReactNode }> & {
+      bootstrapScript?: string;
+    } = ({ children }) => <section>{children}</section>;
+    LayoutB.bootstrapScript = 'import("/client/layout-b.js")';
+
+    const PageA = ({ currentPage }: PageProps) => (
+      <LayoutA>{currentPage.name}</LayoutA>
+    );
+    const PageB = ({ currentPage }: PageProps) => (
+      <LayoutB>{currentPage.name}</LayoutB>
+    );
 
     await prerenderStaticSite({
       routes: [
         { path: "/", slug: "index", html: "/index.html", rsc: "/index.rsc" },
         {
-          path: "/second",
-          slug: "second",
-          html: "/second.html",
-          rsc: "/second.rsc",
+          path: "/other",
+          slug: "other",
+          html: "/other.html",
+          rsc: "/other.rsc",
         },
       ],
       pages: {
-        "/index.html": { default: FirstPage },
-        "/second.html": { default: SecondPage },
+        "/index.html": { default: PageA },
+        "/other.html": { default: PageB },
       },
       outDir,
       staticDir: path.join(outDir, "nonexistent-static"),
     });
 
-    expect(FirstPage).toHaveBeenCalledTimes(1);
-    expect(SecondPage).not.toHaveBeenCalled();
     expect(renderHTMLMock).toHaveBeenCalledTimes(2);
-    expect(renderHTMLMock.mock.calls[0]?.[1]?.component).toBe(Layout);
-    expect(renderHTMLMock.mock.calls[1]?.[1]?.component).toBe(Layout);
+    const components = renderHTMLMock.mock.calls.map((c) => c[1]?.component);
+    expect(components).toContain(LayoutA);
+    expect(components).toContain(LayoutB);
   });
 });

@@ -197,13 +197,10 @@ export async function prerenderStaticSite({
     } else if (probedBootstrapByRoute.has(route.html)) {
       componentWithBootstrap =
         probedBootstrapByRoute.get(route.html) ?? fallbackBootstrap;
-    } else if (fallbackBootstrap) {
-      componentWithBootstrap = fallbackBootstrap;
     } else {
-      componentWithBootstrap = resolveBootstrapComponent(
-        PageComponent,
-        pageProps
-      );
+      componentWithBootstrap =
+        resolveBootstrapComponent(PageComponent, pageProps) ??
+        fallbackBootstrap;
     }
 
     const htmlFilePath = path.join(outDir, route.html.slice(1));
@@ -224,12 +221,18 @@ export async function prerenderStaticSite({
 
   const workerCount = Math.max(1, Math.min(concurrency, activeRoutes.length));
   let nextIndex = 0;
+  let aborted = false;
 
   const workers = Array.from({ length: workerCount }, async () => {
-    while (nextIndex < activeRoutes.length) {
+    while (!aborted && nextIndex < activeRoutes.length) {
       const route = activeRoutes[nextIndex++];
       if (route) {
-        await renderRoute(route);
+        try {
+          await renderRoute(route);
+        } catch (err) {
+          aborted = true;
+          throw err;
+        }
       }
     }
   });
