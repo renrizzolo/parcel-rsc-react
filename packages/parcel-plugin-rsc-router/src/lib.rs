@@ -1,14 +1,17 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
-use std::sync::Mutex;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
 
 use parcel_plugin::{
-  Asset, BuildSuccess, CodeFrame, CodeHighlight, Config, Diagnostic, Environment, LogLevel,
-  Options, Plugin, register_plugin,
+  Asset, BuildMode, BuildSuccess, CodeFrame, CodeHighlight, Config, Diagnostic, Environment,
+  LogLevel, Options, Plugin, register_plugin,
 };
 use serde::{Deserialize, Serialize};
 use wax::Glob;
@@ -17,6 +20,9 @@ const ROUTER_PACKAGE_NAME: &str = "@renr/parcel-rsc-router";
 const PACKAGE_NAME: &str = "@renr/parcel-plugin-rsc-router";
 const CONFIG_PACKAGE_NAME: &str = "@renr/parcel-config-rsc-router";
 const LEGACY_PACKAGE_NAME: &str = "@renr/parcel-reporter-rsc-router";
+const WORKER_IPC_PREFIX: &str = "__PARCEL_RSC_WORKER_IPC__";
+const WORKER_MAX_RUNS: u64 = 50;
+const WORKER_MAX_RSS_BYTES: u64 = 768 * 1024 * 1024;
 const ALLOWED_EXTENSIONS: &[&str] = &[".tsx", ".mdx", ".ts", ".jsx", ".js", ".md"];
 const DISALLOWED_CHARS: &[char] = &[
   ' ', '\t', '\n', '\r', '\\', '?', '#', ':', '*', '<', '>', '|', '!', '$', '%',
@@ -262,19 +268,37 @@ impl Plugin for RscRouterPlugin {
   fn build_success(&self, event: &BuildSuccess, options: &Options) -> Result<(), Diagnostic> {
     let mut candidate_bundle: Option<(PathBuf, PathBuf)> = None;
     let mut current_bundle_hashes: HashMap<PathBuf, (u64, u64)> = HashMap::new();
+    let mut bundle_route_map: HashMap<PathBuf, Option<String>> = HashMap::new();
+
+    let pages_dir = self.config.pages.as_ref().map(|p| p.pages_dir.as_path());
 
     for bundle in event.bundle_graph.bundles() {
       if let Some(dist_path) = bundle.dist_path() {
         if let Ok(bytes) = fs::read(&dist_path) {
-          if bundle.asset_type() == "js"
-            && bundle.target().environment() == Environment::ReactServer
+          let is_server_js = bundle.asset_type() == "js"
+            && bundle.target().environment() == Environment::ReactServer;
+          let is_routes_bundle = is_server_js
             && candidate_bundle.is_none()
             && std::str::from_utf8(&bytes)
               .map(|s| s.contains("PARCEL_RSC_PRERENDER"))
-              .unwrap_or(false)
-          {
+              .unwrap_or(false);
+
+          if is_routes_bundle {
             candidate_bundle = Some((dist_path.clone(), bundle.target().dist_dir()));
           }
+
+          let mapped_route = if is_server_js && !is_routes_bundle {
+            pages_dir.and_then(|dir| {
+              let entry_idx = bundle.main_entry_asset()?;
+              let asset = event.bundle_graph.asset(entry_idx)?;
+              let entry_path = asset.file_path();
+              route_html_from_page_path(&entry_path, dir)
+            })
+          } else {
+            None
+          };
+
+          bundle_route_map.insert(dist_path.clone(), mapped_route);
           current_bundle_hashes.insert(dist_path, (bytes.len() as u64, hash_bytes(&bytes)));
         }
       }
@@ -284,39 +308,379 @@ impl Plugin for RscRouterPlugin {
       return Ok(());
     };
 
-    if let Ok(cache) = self.cache.lock() {
+    let only_routes = if let Ok(cache) = self.cache.lock() {
       let html_exists = dist_dir.join("index.html").exists();
       if html_exists && cache.last_bundle_hashes == current_bundle_hashes {
         return Ok(());
       }
+      if html_exists && !cache.last_bundle_hashes.is_empty() {
+        detect_incremental_routes(
+          &cache.last_bundle_hashes,
+          &current_bundle_hashes,
+          &bundle_route_map,
+        )
+      } else {
+        None
+      }
+    } else {
+      None
+    };
+
+    let started = Instant::now();
+    let is_dev = options.mode() == BuildMode::Development;
+
+    let mut ran_in_worker = false;
+    if is_dev {
+      if let Some(worker_script) =
+        find_prerender_worker(&self.config.root_dir, &options.project_root())
+      {
+        match run_prerender_in_worker(
+          &worker_script,
+          &self.config.root_dir,
+          &bundle_path,
+          &dist_dir,
+          only_routes.as_deref(),
+        ) {
+          Ok(()) => {
+            ran_in_worker = true;
+          }
+          Err(WorkerError::Unsupported) => {
+            // Fall through to one-shot node process on older Node runtimes.
+          }
+          Err(WorkerError::Failed(msg)) => {
+            return Err(Diagnostic::new(format!(
+              "Static prerendering failed ({}):\n{}",
+              bundle_path.display(),
+              msg
+            )));
+          }
+        }
+      }
     }
 
-    let output = Command::new("node")
-      .arg("--enable-source-maps")
-      .arg(&bundle_path)
-      .env("PARCEL_RSC_PRERENDER", "1")
-      .env("PARCEL_RSC_OUT_DIR", &dist_dir)
-      .current_dir(&self.config.root_dir)
-      .output()
-      .map_err(|err| Diagnostic::new(format!("Failed to execute node for prerendering: {err}")))?;
-
-    if !output.status.success() {
-      let stderr = String::from_utf8_lossy(&output.stderr);
-      let stdout = String::from_utf8_lossy(&output.stdout);
-      return Err(Diagnostic::new(format!(
-        "Static prerendering failed ({}):\n{}{}",
-        bundle_path.display(),
-        stdout,
-        stderr
-      )));
+    if !ran_in_worker {
+      run_prerender_oneshot(
+        &self.config.root_dir,
+        &bundle_path,
+        &dist_dir,
+        only_routes.as_deref(),
+        is_dev,
+      )?;
     }
 
     if let Ok(mut cache) = self.cache.lock() {
       cache.last_bundle_hashes = current_bundle_hashes;
     }
 
-    options.log(LogLevel::Info, "✅ Static routes prerendered.");
+    let elapsed = started.elapsed().as_secs_f64();
+    let scope = match &only_routes {
+      Some(routes) if routes.len() == 1 => "1 route".to_owned(),
+      Some(routes) => format!("{} routes", routes.len()),
+      None => "all routes".to_owned(),
+    };
+    options.log(
+      LogLevel::Info,
+      format!("✅ Static routes prerendered ({scope} in {elapsed:.2}s)."),
+    );
     Ok(())
+  }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerRequest<'a> {
+  bundle_path: &'a str,
+  out_dir: &'a str,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  only_routes: Option<&'a [String]>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerResponse {
+  ok: bool,
+  error: Option<String>,
+  #[serde(default)]
+  rss_bytes: u64,
+  #[serde(default)]
+  run_count: u64,
+}
+
+enum WorkerError {
+  Unsupported,
+  Failed(String),
+}
+
+struct PrerenderWorker {
+  key: (PathBuf, PathBuf),
+  child: Child,
+  stdin: ChildStdin,
+  stdout: BufReader<ChildStdout>,
+}
+
+impl PrerenderWorker {
+  fn spawn(worker_script: &Path, root_dir: &Path) -> Result<Self, String> {
+    let mut child = Command::new("node")
+      .arg("--stack-trace-limit=1")
+      .arg(worker_script)
+      .current_dir(root_dir)
+      .stdin(Stdio::piped())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::inherit())
+      .spawn()
+      .map_err(|err| format!("Failed to spawn prerender worker: {err}"))?;
+
+    let stdin = child
+      .stdin
+      .take()
+      .ok_or_else(|| "Failed to open stdin for prerender worker".to_owned())?;
+    let stdout = child
+      .stdout
+      .take()
+      .ok_or_else(|| "Failed to open stdout for prerender worker".to_owned())?;
+
+    Ok(Self {
+      key: (worker_script.to_path_buf(), root_dir.to_path_buf()),
+      child,
+      stdin,
+      stdout: BufReader::new(stdout),
+    })
+  }
+
+  fn run(
+    &mut self,
+    bundle_path: &Path,
+    dist_dir: &Path,
+    only_routes: Option<&[String]>,
+  ) -> Result<WorkerResponse, WorkerError> {
+    let bundle_str = bundle_path.to_string_lossy();
+    let dist_str = dist_dir.to_string_lossy();
+    let req = WorkerRequest {
+      bundle_path: &bundle_str,
+      out_dir: &dist_str,
+      only_routes,
+    };
+    let payload = serde_json::to_string(&req)
+      .map_err(|err| WorkerError::Failed(format!("Failed to serialize worker request: {err}")))?;
+
+    self
+      .stdin
+      .write_all(payload.as_bytes())
+      .and_then(|_| self.stdin.write_all(b"\n"))
+      .and_then(|_| self.stdin.flush())
+      .map_err(|err| WorkerError::Failed(format!("Failed to write to prerender worker: {err}")))?;
+
+    let mut line = String::new();
+    loop {
+      line.clear();
+      let bytes = self
+        .stdout
+        .read_line(&mut line)
+        .map_err(|err| WorkerError::Failed(format!("Failed to read prerender worker: {err}")))?;
+
+      if bytes == 0 {
+        let exit_code = self.child.wait().ok().and_then(|s| s.code());
+        if exit_code == Some(2) {
+          return Err(WorkerError::Unsupported);
+        }
+        return Err(WorkerError::Failed(
+          "Prerender worker exited unexpectedly".to_owned(),
+        ));
+      }
+
+      let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+      if let Some(json_str) = trimmed.strip_prefix(WORKER_IPC_PREFIX) {
+        return serde_json::from_str::<WorkerResponse>(json_str)
+          .map_err(|err| WorkerError::Failed(format!("Invalid worker response: {err}")));
+      }
+    }
+  }
+}
+
+impl Drop for PrerenderWorker {
+  fn drop(&mut self) {
+    let _ = self.child.kill();
+    let _ = self.child.wait();
+  }
+}
+
+/// Set once the worker reports that `module.registerHooks` is unavailable, so we stop respawning it.
+static WORKER_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
+
+static DEV_PRERENDER_WORKER: LazyLock<Mutex<Option<PrerenderWorker>>> =
+  LazyLock::new(|| Mutex::new(None));
+
+fn run_prerender_in_worker(
+  worker_script: &Path,
+  root_dir: &Path,
+  bundle_path: &Path,
+  dist_dir: &Path,
+  only_routes: Option<&[String]>,
+) -> Result<(), WorkerError> {
+  if WORKER_UNSUPPORTED.load(Ordering::Relaxed) {
+    return Err(WorkerError::Unsupported);
+  }
+
+  let mut guard = DEV_PRERENDER_WORKER
+    .lock()
+    .map_err(|_| WorkerError::Failed("Failed to acquire prerender worker lock".to_owned()))?;
+
+  let key = (worker_script.to_path_buf(), root_dir.to_path_buf());
+  if guard.as_ref().is_some_and(|w| w.key != key) {
+    *guard = None;
+  }
+
+  for attempt in 0..2 {
+    if guard.is_none() {
+      let spawned = PrerenderWorker::spawn(worker_script, root_dir).map_err(WorkerError::Failed)?;
+      *guard = Some(spawned);
+    }
+
+    if let Some(worker) = guard.as_mut() {
+      match worker.run(bundle_path, dist_dir, only_routes) {
+        Ok(res) => {
+          if res.run_count >= WORKER_MAX_RUNS || res.rss_bytes >= WORKER_MAX_RSS_BYTES {
+            *guard = None;
+          }
+          if res.ok {
+            return Ok(());
+          }
+          return Err(WorkerError::Failed(
+            res.error.unwrap_or_else(|| "Unknown prerender error".to_owned()),
+          ));
+        }
+        Err(WorkerError::Unsupported) => {
+          *guard = None;
+          WORKER_UNSUPPORTED.store(true, Ordering::Relaxed);
+          return Err(WorkerError::Unsupported);
+        }
+        Err(err) => {
+          *guard = None;
+          if attempt == 1 {
+            return Err(err);
+          }
+        }
+      }
+    }
+  }
+
+  Err(WorkerError::Failed(
+    "Prerender worker failed after retry".to_owned(),
+  ))
+}
+
+fn run_prerender_oneshot(
+  root_dir: &Path,
+  bundle_path: &Path,
+  dist_dir: &Path,
+  only_routes: Option<&[String]>,
+  is_dev: bool,
+) -> Result<(), Diagnostic> {
+  let mut cmd = Command::new("node");
+  if is_dev {
+    cmd.arg("--stack-trace-limit=1");
+  } else {
+    cmd.arg("--enable-source-maps");
+  }
+  cmd
+    .arg(bundle_path)
+    .env("PARCEL_RSC_PRERENDER", "1")
+    .env("PARCEL_RSC_OUT_DIR", dist_dir)
+    .current_dir(root_dir);
+
+  if let Some(routes) = only_routes {
+    if let Ok(json) = serde_json::to_string(routes) {
+      cmd.env("PARCEL_RSC_ONLY_ROUTES", json);
+    }
+  }
+
+  let output = cmd
+    .output()
+    .map_err(|err| Diagnostic::new(format!("Failed to execute node for prerendering: {err}")))?;
+
+  if !output.status.success() {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    return Err(Diagnostic::new(format!(
+      "Static prerendering failed ({}):\n{}{}",
+      bundle_path.display(),
+      stdout,
+      stderr
+    )));
+  }
+
+  Ok(())
+}
+
+fn find_prerender_worker(root_dir: &Path, project_root: &Path) -> Option<PathBuf> {
+  let rel = Path::new("node_modules/@renr/parcel-plugin-rsc-router/dist/esm/prerender-worker.mjs");
+  for ancestor in root_dir.ancestors() {
+    let candidate = ancestor.join(rel);
+    if candidate.is_file() {
+      return Some(candidate);
+    }
+  }
+  for ancestor in project_root.ancestors() {
+    let candidate = ancestor.join(rel);
+    if candidate.is_file() {
+      return Some(candidate);
+    }
+  }
+  let workspace_candidate =
+    project_root.join("packages/parcel-plugin-rsc-router/dist/esm/prerender-worker.mjs");
+  if workspace_candidate.is_file() {
+    return Some(workspace_candidate);
+  }
+  None
+}
+
+fn route_html_from_page_path(entry_path: &Path, pages_dir: &Path) -> Option<String> {
+  let rel_str = if let Ok(rel) = entry_path.strip_prefix(pages_dir) {
+    normalize_path_to_posix(&rel.to_string_lossy())
+  } else {
+    let c_entry = fs::canonicalize(entry_path).ok()?;
+    let c_dir = fs::canonicalize(pages_dir).ok()?;
+    let c_rel = c_entry.strip_prefix(&c_dir).ok()?;
+    normalize_path_to_posix(&c_rel.to_string_lossy())
+  };
+
+  if !is_allowed_file(&rel_str) {
+    return None;
+  }
+
+  Some(convert_file_path_to_type(&rel_str, "html"))
+}
+
+fn detect_incremental_routes(
+  previous: &HashMap<PathBuf, (u64, u64)>,
+  current: &HashMap<PathBuf, (u64, u64)>,
+  bundle_route_map: &HashMap<PathBuf, Option<String>>,
+) -> Option<Vec<String>> {
+  // If any bundle was removed, fall back to a full prerender.
+  if previous.keys().any(|k| !current.contains_key(k)) {
+    return None;
+  }
+
+  let mut changed_routes: Vec<String> = Vec::new();
+  let mut seen: HashSet<String> = HashSet::new();
+
+  for (path, hash) in current {
+    if previous.get(path) == Some(hash) {
+      continue;
+    }
+
+    // If any changed bundle is not a single-page server bundle, fall back to full prerender.
+    let route_html = bundle_route_map.get(path)?.as_ref()?;
+    if seen.insert(route_html.clone()) {
+      changed_routes.push(route_html.clone());
+    }
+  }
+
+  if changed_routes.is_empty() {
+    None
+  } else {
+    changed_routes.sort();
+    Some(changed_routes)
   }
 }
 
@@ -486,12 +850,12 @@ pub fn format_routes_server_footer(
     let spec = relative_import_specifier(host_dir, &page_abs, is_ts_or_js);
     let html_key = convert_file_path_to_type(file, "html");
     entries.push(format!(
-      "      import(\"{spec}\").then((m) => [\"{html_key}\", m]),"
+      "    import(\"{spec}\").then((m) => [\"{html_key}\", m]),"
     ));
   }
 
   format!(
-    "import {{ prerenderStaticSite as __prerenderStaticSite }} from \"{ROUTER_PACKAGE_NAME}/prerender\";\n\nif (\n  typeof process !== \"undefined\" &&\n  process.env?.PARCEL_RSC_PRERENDER === \"1\" &&\n  !Reflect.get(globalThis, \"__PARCEL_RSC_PRERENDERED__\")\n) {{\n  Reflect.set(globalThis, \"__PARCEL_RSC_PRERENDERED__\", true);\n  (async () => {{\n    const __pageEntries = await Promise.all([\n{}\n    ]);\n    await __prerenderStaticSite({{\n      routes: flatRoutes,\n      pages: Object.fromEntries(__pageEntries),\n    }});\n    process.exit(0);\n  }})().catch((err) => {{\n    console.error(err);\n    process.exit(1);\n  }});\n}}\n",
+    "import {{ prerenderStaticSite as __prerenderStaticSite }} from \"{ROUTER_PACKAGE_NAME}/prerender\";\n\nasync function __parcelRscPrerender(opts = {{}}) {{\n  const __pageEntries = await Promise.all([\n{}\n  ]);\n  await __prerenderStaticSite({{\n    routes: flatRoutes,\n    pages: Object.fromEntries(__pageEntries),\n    ...opts,\n  }});\n}}\n\nReflect.set(globalThis, \"__PARCEL_RSC_PRERENDER_FN__\", __parcelRscPrerender);\n\nif (\n  typeof process !== \"undefined\" &&\n  process.env?.PARCEL_RSC_PRERENDER === \"1\" &&\n  !Reflect.get(globalThis, \"__PARCEL_RSC_PRERENDERED__\")\n) {{\n  Reflect.set(globalThis, \"__PARCEL_RSC_PRERENDERED__\", true);\n  __parcelRscPrerender()\n    .then(() => process.exit(0))\n    .catch((err) => {{\n      console.error(err);\n      process.exit(1);\n    }});\n}}\n",
     entries.join("\n")
   )
 }
@@ -1021,6 +1385,10 @@ mod tests {
     ));
     assert!(!content.contains("await import(\"../../routes.js\")"));
     assert!(!content.contains("as Record<"));
+    assert!(content.contains("async function __parcelRscPrerender(opts = {})"));
+    assert!(content.contains(
+      "Reflect.set(globalThis, \"__PARCEL_RSC_PRERENDER_FN__\", __parcelRscPrerender);"
+    ));
     assert!(content.contains("Reflect.get(globalThis, \"__PARCEL_RSC_PRERENDERED__\")"));
     assert!(content.contains("await Promise.all(["));
     assert!(content.contains("import(\"./src/pages/index.js\").then((m) => [\"/index.html\", m]),"));
@@ -1028,6 +1396,86 @@ mod tests {
       "import(\"./src/pages/mdx-page.mdx\").then((m) => [\"/mdx-page.html\", m]),"
     ));
     assert!(content.contains("pages: Object.fromEntries(__pageEntries),"));
+    assert!(content.contains("...opts,"));
+  }
+
+  #[test]
+  fn test_route_html_from_page_path() {
+    let pages_dir = Path::new("/project/src/pages");
+    assert_eq!(
+      route_html_from_page_path(Path::new("/project/src/pages/index.tsx"), pages_dir),
+      Some("/index.html".to_owned())
+    );
+    assert_eq!(
+      route_html_from_page_path(
+        Path::new("/project/src/pages/components/button.mdx"),
+        pages_dir
+      ),
+      Some("/components/button.html".to_owned())
+    );
+    assert_eq!(
+      route_html_from_page_path(Path::new("/project/src/components/Layout.tsx"), pages_dir),
+      None
+    );
+    assert_eq!(
+      route_html_from_page_path(Path::new("/project/src/pages/styles.css"), pages_dir),
+      None
+    );
+  }
+
+  #[test]
+  fn test_detect_incremental_routes() {
+    let routes_bundle = PathBuf::from("/dist/routes.js");
+    let button_bundle = PathBuf::from("/dist/server/button.js");
+    let alert_bundle = PathBuf::from("/dist/server/alert.js");
+    let shared_bundle = PathBuf::from("/dist/server/shared.js");
+
+    let mut previous = HashMap::new();
+    previous.insert(routes_bundle.clone(), (100, 1));
+    previous.insert(button_bundle.clone(), (200, 2));
+    previous.insert(alert_bundle.clone(), (300, 3));
+    previous.insert(shared_bundle.clone(), (400, 4));
+
+    let mut bundle_route_map = HashMap::new();
+    bundle_route_map.insert(routes_bundle.clone(), None);
+    bundle_route_map.insert(button_bundle.clone(), Some("/components/button.html".to_owned()));
+    bundle_route_map.insert(alert_bundle.clone(), Some("/components/alert.html".to_owned()));
+    bundle_route_map.insert(shared_bundle.clone(), None);
+
+    // Single page changed -> incremental 1-route prerender.
+    let mut single_change = previous.clone();
+    single_change.insert(button_bundle.clone(), (201, 22));
+    assert_eq!(
+      detect_incremental_routes(&previous, &single_change, &bundle_route_map),
+      Some(vec!["/components/button.html".to_owned()])
+    );
+
+    // Two pages changed -> incremental 2-route prerender (sorted).
+    let mut two_changes = single_change.clone();
+    two_changes.insert(alert_bundle.clone(), (301, 33));
+    assert_eq!(
+      detect_incremental_routes(&previous, &two_changes, &bundle_route_map),
+      Some(vec![
+        "/components/alert.html".to_owned(),
+        "/components/button.html".to_owned(),
+      ])
+    );
+
+    // Shared non-page bundle changed -> fall back to full prerender.
+    let mut shared_change = previous.clone();
+    shared_change.insert(shared_bundle.clone(), (401, 44));
+    assert_eq!(
+      detect_incremental_routes(&previous, &shared_change, &bundle_route_map),
+      None
+    );
+
+    // Bundle removed -> fall back to full prerender.
+    let mut removed = previous.clone();
+    removed.remove(&alert_bundle);
+    assert_eq!(
+      detect_incremental_routes(&previous, &removed, &bundle_route_map),
+      None
+    );
   }
 
   #[test]
