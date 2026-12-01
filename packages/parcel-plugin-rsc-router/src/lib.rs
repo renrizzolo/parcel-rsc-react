@@ -5,6 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
@@ -478,7 +479,7 @@ impl PrerenderWorker {
         .map_err(|err| WorkerError::Failed(format!("Failed to read prerender worker: {err}")))?;
 
       if bytes == 0 {
-        let exit_code = self.child.try_wait().ok().flatten().and_then(|s| s.code());
+        let exit_code = self.child.wait().ok().and_then(|s| s.code());
         if exit_code == Some(2) {
           return Err(WorkerError::Unsupported);
         }
@@ -503,6 +504,9 @@ impl Drop for PrerenderWorker {
   }
 }
 
+/// Set once the worker reports that `module.registerHooks` is unavailable, so we stop respawning it.
+static WORKER_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
+
 static DEV_PRERENDER_WORKER: LazyLock<Mutex<Option<PrerenderWorker>>> =
   LazyLock::new(|| Mutex::new(None));
 
@@ -513,6 +517,10 @@ fn run_prerender_in_worker(
   dist_dir: &Path,
   only_routes: Option<&[String]>,
 ) -> Result<(), WorkerError> {
+  if WORKER_UNSUPPORTED.load(Ordering::Relaxed) {
+    return Err(WorkerError::Unsupported);
+  }
+
   let mut guard = DEV_PRERENDER_WORKER
     .lock()
     .map_err(|_| WorkerError::Failed("Failed to acquire prerender worker lock".to_owned()))?;
@@ -543,6 +551,7 @@ fn run_prerender_in_worker(
         }
         Err(WorkerError::Unsupported) => {
           *guard = None;
+          WORKER_UNSUPPORTED.store(true, Ordering::Relaxed);
           return Err(WorkerError::Unsupported);
         }
         Err(err) => {
