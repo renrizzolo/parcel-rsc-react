@@ -1,5 +1,14 @@
 # @renr/parcel-rsc-router
 
+## 1.0.0-beta.15
+
+### Patch Changes
+
+- [#70](https://github.com/renrizzolo/parcel-rsc-react/pull/70) [`13ecf94`](https://github.com/renrizzolo/parcel-rsc-react/commit/13ecf947377435520e3cd24c03ba852cd8d31743) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Speed up development prerendering with a persistent Node worker and incremental route rendering:
+
+  - **`@renr/parcel-rsc-router`**: add `onlyRoutes` option (and `PARCEL_RSC_ONLY_ROUTES` env var fallback) to `prerenderStaticSite()` so single-page edits only re-render affected routes while keeping full `pageProps.pages` metadata.
+  - **`@renr/parcel-plugin-rsc-router`**: register `__parcelRscPrerender()` on `globalThis` from the generated server footer, keep a persistent dev prerender worker warm across rebuilds via `module.registerHooks` (with automatic recycling and one-shot fallback), pass `--stack-trace-limit=1` in dev mode, detect single-page incremental rebuilds from changed server bundles, and log prerender scope and duration in `build_success`.
+
 ## 1.0.0-beta.14
 
 ### Patch Changes
