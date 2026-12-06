@@ -384,7 +384,9 @@ fn are_docgen_outputs_up_to_date(
       return false;
     };
     let output_file = output_dir.join(format!("{stem}.json"));
-    let Some(out_mtime) = file_mtime(&output_file) else {
+    let dts_file = output_dir.join(format!("{stem}.d.json.ts"));
+    let (Some(out_mtime), Some(dts_mtime)) = (file_mtime(&output_file), file_mtime(&dts_file))
+    else {
       return false;
     };
     let Some(src_mtime) = file_mtime(path) else {
@@ -396,7 +398,7 @@ fn are_docgen_outputs_up_to_date(
       _ => src_mtime,
     };
 
-    if out_mtime < required_mtime {
+    if out_mtime < required_mtime || dts_mtime < required_mtime {
       return false;
     }
   }
@@ -476,9 +478,19 @@ mod tests {
       &cli_file
     ));
 
-    // Write output JSON after source -> up to date
+    // Write output JSON only (missing .d.json.ts) -> still stale
     std::thread::sleep(std::time::Duration::from_millis(20));
     fs::write(out_dir.join("Button.json"), "{}\n").unwrap();
+    assert!(!are_docgen_outputs_up_to_date(
+      "../../packages/ui/src/*.{ts,tsx}",
+      &app_dir,
+      "docgen/components",
+      None,
+      &cli_file
+    ));
+
+    // Write sibling .d.json.ts after source -> up to date
+    fs::write(out_dir.join("Button.d.json.ts"), "export default {};\n").unwrap();
     assert!(are_docgen_outputs_up_to_date(
       "../../packages/ui/src/*.{ts,tsx}",
       &app_dir,

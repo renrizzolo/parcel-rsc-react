@@ -21,6 +21,44 @@ import {
 
 export type { ExpandedPropType };
 
+export interface DocgenPropType {
+  name: string;
+  raw?: string;
+  value?: Array<{ value: string }>;
+  expanded?: ExpandedPropType;
+}
+
+export interface DocgenProp {
+  name: string;
+  description?: string;
+  required: boolean;
+  type: DocgenPropType;
+  defaultValue?: { value: string } | null;
+  shortPropTypeName?: string | null;
+}
+
+export interface DocgenSubcomponent {
+  name: string;
+  description?: string;
+  props?: Record<string, DocgenProp>;
+}
+
+export interface DocgenData {
+  name: string;
+  path?: string;
+  fileName?: string;
+  description?: string;
+  props?: Record<string, DocgenProp>;
+  subcomponents?: Record<string, DocgenSubcomponent>;
+}
+
+const DOCGEN_DTS_CONTENT = [
+  'import type { DocgenData } from "@renr/parcel-reporter-docgen";',
+  "declare const doc: DocgenData;",
+  "export default doc;",
+  "",
+].join("\n");
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -117,6 +155,10 @@ export async function generateProps(
       resolvedOutputPath,
       `${componentName}.json`
     );
+    const dtsOutputPath = path.join(
+      resolvedOutputPath,
+      `${componentName}.d.json.ts`
+    );
 
     try {
       const sourceStat = await fs.stat(filePath);
@@ -127,10 +169,14 @@ export async function generateProps(
       let isUpToDate = false;
       if (!force) {
         try {
-          const outStat = await fs.stat(outputFilePath);
+          const [outStat, dtsStat] = await Promise.all([
+            fs.stat(outputFilePath),
+            fs.stat(dtsOutputPath),
+          ]);
+          const minOutMtimeMs = Math.min(outStat.mtimeMs, dtsStat.mtimeMs);
           if (
             (cachedMtime !== undefined && cachedMtime === requiredMtimeMs) ||
-            outStat.mtimeMs >= requiredMtimeMs
+            minOutMtimeMs >= requiredMtimeMs
           ) {
             isUpToDate = true;
             fileMtimeCache.set(cacheKey, requiredMtimeMs);
@@ -400,7 +446,14 @@ export async function generateProps(
           resolvedOutputPath,
           `${componentName}.json`
         );
-        await fs.writeFile(outputFilePath, componentJSON + "\n", "utf-8");
+        const dtsOutputPath = path.join(
+          resolvedOutputPath,
+          `${componentName}.d.json.ts`
+        );
+        await Promise.all([
+          fs.writeFile(outputFilePath, componentJSON + "\n", "utf-8"),
+          fs.writeFile(dtsOutputPath, DOCGEN_DTS_CONTENT, "utf-8"),
+        ]);
 
         log(`Generated props for ${componentName}`);
       })

@@ -33,6 +33,20 @@ describe("generateProps", () => {
     const stats1 = await fs.stat(simpleComponentJsonPath);
     expect(stats1.isFile()).toBe(true);
 
+    const simpleComponentDtsPath = path.join(
+      outputPath,
+      "SimpleComponent.d.json.ts"
+    );
+    const simpleComponentDts = await fs.readFile(
+      simpleComponentDtsPath,
+      "utf-8"
+    );
+    expect(simpleComponentDts).toContain(
+      'import type { DocgenData } from "@renr/parcel-reporter-docgen";'
+    );
+    expect(simpleComponentDts).toContain("declare const doc: DocgenData;");
+    expect(simpleComponentDts).toContain("export default doc;");
+
     const simpleComponentJson = JSON.parse(
       await fs.readFile(simpleComponentJsonPath, "utf-8")
     );
