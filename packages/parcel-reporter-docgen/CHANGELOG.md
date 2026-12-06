@@ -1,5 +1,11 @@
 # @renr/parcel-reporter-docgen
 
+## 0.1.0-beta.16
+
+### Patch Changes
+
+- [#72](https://github.com/renrizzolo/parcel-rsc-react/pull/72) [`7b86872`](https://github.com/renrizzolo/parcel-rsc-react/commit/7b8687255f4f565751444cfa6e655afc035bd0b7) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Export `DocgenData`, `DocgenSubcomponent`, `DocgenProp`, and `DocgenPropType` types and emit sibling `.d.json.ts` declaration files alongside generated component `.json` files so TypeScript preserves strict literal types when importing docgen JSON.
+
 ## 0.1.0-beta.15
 
 ### Patch Changes
