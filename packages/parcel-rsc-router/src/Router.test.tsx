@@ -19,6 +19,7 @@ import { RouteData } from "./types.js";
 
 // Mock rscNavigate and rscPrefetch
 vi.mock("./rsc", () => ({
+  cancelNavigation: vi.fn(),
   navigate: vi.fn(),
   prefetch: vi.fn(),
 }));
@@ -341,6 +342,142 @@ describe("Router", () => {
     });
 
     document.body.removeChild(numericElement);
+  });
+
+  it("should not scroll to top before forward navigation commits", async () => {
+    window.scrollY = 400;
+    window.scrollX = 10;
+
+    let commitNavigation: (() => void) | null = null;
+    vi.mocked(rscNavigate).mockImplementation(async (to, _routes, onCommit) => {
+      commitNavigation = () => onCommit(to);
+    });
+
+    render(
+      <RouterProvider routes={mockRoutes}>
+        <TestComponent />
+      </RouterProvider>
+    );
+
+    vi.mocked(window.scrollTo).mockClear();
+    fireEvent.click(screen.getByText("Go to About"));
+
+    await waitFor(() => {
+      expect(commitNavigation).not.toBeNull();
+    });
+
+    // Navigation is still in-flight: must not have scrolled yet
+    await Promise.resolve();
+    expect(window.scrollTo).not.toHaveBeenCalled();
+
+    // Now simulate React committing the new RSC root
+    act(() => {
+      commitNavigation?.();
+    });
+
+    await waitFor(() => {
+      expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
+    });
+  });
+
+  it("should not restore scroll before popstate navigation commits", async () => {
+    window.scrollY = 300;
+    window.scrollX = 15;
+
+    render(
+      <RouterProvider routes={mockRoutes}>
+        <TestComponent />
+      </RouterProvider>
+    );
+
+    // Navigate to /about (uses default immediate mock)
+    fireEvent.click(screen.getByText("Go to About"));
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname").textContent).toBe("/about");
+    });
+
+    // Defer the popstate RSC navigation
+    let commitBackNavigation: (() => void) | null = null;
+    vi.mocked(rscNavigate).mockImplementation(async (to, _routes, onCommit) => {
+      commitBackNavigation = () => onCommit(to);
+    });
+
+    vi.mocked(window.scrollTo).mockClear();
+
+    act(() => {
+      window.history.back();
+    });
+
+    await waitFor(() => {
+      expect(commitBackNavigation).not.toBeNull();
+    });
+
+    // Popstate fired, but the previous page's RSC root has not committed yet
+    await Promise.resolve();
+    expect(window.scrollTo).not.toHaveBeenCalled();
+
+    // Now commit the back navigation
+    act(() => {
+      commitBackNavigation?.();
+    });
+
+    await waitFor(() => {
+      expect(window.scrollTo).toHaveBeenCalledWith(15, 300);
+    });
+  });
+
+  it("should handle in-page hash popstate without refetching RSC", async () => {
+    render(
+      <RouterProvider routes={mockRoutes}>
+        <TestComponent />
+      </RouterProvider>
+    );
+
+    // Navigate to /blog#section1
+    fireEvent.click(screen.getByText("Go to Blog with Hash"));
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname").textContent).toBe("/blog");
+    });
+
+    // Navigate to /blog#section2 (in-page hash change)
+    fireEvent.click(screen.getByText("Go to Section 2"));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#section2");
+    });
+
+    vi.mocked(rscNavigate).mockClear();
+    // oxlint-disable-next-line unbound-method
+    vi.mocked(mockElement.scrollIntoView).mockClear();
+
+    // Go back to /blog#section1
+    act(() => {
+      window.history.back();
+    });
+
+    await waitFor(() => {
+      // oxlint-disable-next-line unbound-method
+      expect(mockElement.scrollIntoView).toHaveBeenCalled();
+    });
+
+    expect(rscNavigate).not.toHaveBeenCalled();
+  });
+
+  it("should not jump scroll on initial mount when history state already stores a scroll position", () => {
+    window.history.replaceState(
+      { key: "stored", scrollX: 25, scrollY: 600 },
+      "",
+      "http://localhost:3000/about"
+    );
+
+    vi.mocked(window.scrollTo).mockClear();
+
+    render(
+      <RouterProvider routes={mockRoutes}>
+        <TestComponent />
+      </RouterProvider>
+    );
+
+    expect(window.scrollTo).not.toHaveBeenCalled();
   });
 
   it("should throw when useLocation is called outside RouterProvider", () => {

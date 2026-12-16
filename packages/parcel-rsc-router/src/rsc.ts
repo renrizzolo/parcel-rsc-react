@@ -6,15 +6,24 @@ import { updateRoot } from "./client-entry.js";
 import { RouteData } from "./types.js";
 import { getPathData } from "./util.js";
 
-// fetch and push an rsc route
+let latestNavigationId = 0;
+
+/**
+ * Invalidate any in-flight RSC navigation so stale responses don't commit
+ * after a newer navigation (such as an in-page hash change).
+ */
+export function cancelNavigation() {
+  latestNavigationId += 1;
+}
+
+// fetch and render an rsc route, invoking onCommit once the new root has committed
 export async function navigate(
   pathname: string,
   routes: RouteData[],
-  /** callback for a successful navigation (use this to update the history) */
-  onPush: (url: string) => void,
-  { push = true }: { push?: boolean } = {}
+  /** callback invoked after the new RSC root commits to the DOM */
+  onCommit: (url: string) => void
 ) {
-  let shouldPush = push;
+  const navigationId = ++latestNavigationId;
 
   const path = getPathData(pathname, routes);
 
@@ -25,26 +34,27 @@ export async function navigate(
       // we have a 404 page, navigate there
       void navigate("/404", routes, () => {
         // show the original not found path (rather than 404) in the URL
-        onPush(pathname);
+        onCommit(pathname);
       });
     }
 
     return;
   }
 
-  // Don't add to history if we're already on this page
-  if (path.url === location.pathname) {
-    shouldPush = false;
-  }
-
   try {
     const root = await fetchRSCWithPreloadCache<ReactNode>(path.rsc);
 
-    if (shouldPush) {
-      onPush(path.url);
+    if (navigationId !== latestNavigationId) {
+      return;
     }
 
-    updateRoot(root);
+    updateRoot(root, () => {
+      if (navigationId !== latestNavigationId) {
+        return;
+      }
+
+      onCommit(path.url);
+    });
 
     // after a successful navigation, we can clear the cache
     // note everything is static currently, we don't need to clear the cache

@@ -46,7 +46,33 @@ export function createHistory() {
 
   if (typeof window !== "undefined") {
     if ("scrollRestoration" in window.history) {
-      window.history.scrollRestoration = "manual";
+      const setManualScrollRestoration = () => {
+        window.history.scrollRestoration = "manual";
+      };
+
+      // Defer switching to "manual" until the document has finished loading so
+      // browser-native scroll restoration on page refresh completes pre-paint.
+      if (document.readyState === "complete") {
+        setManualScrollRestoration();
+      } else {
+        window.addEventListener("load", setManualScrollRestoration, {
+          once: true,
+        });
+      }
+
+      // Restore "auto" on pagehide so browser reloads natively restore scroll
+      // position before first paint instead of loading at the top.
+      window.addEventListener("pagehide", () => {
+        window.history.scrollRestoration = "auto";
+      });
+
+      // Re-enable "manual" when returning from bfcache so SPA popstate
+      // navigations continue to wait for RSC commit before scrolling.
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+          setManualScrollRestoration();
+        }
+      });
     }
 
     window.addEventListener("popstate", () => {
@@ -71,6 +97,9 @@ export function createHistory() {
 
     push(url: string, state: HistoryState) {
       if (typeof window !== "undefined") {
+        if ("scrollRestoration" in window.history) {
+          window.history.scrollRestoration = "manual";
+        }
         window.history.pushState(state, "", url);
       }
       // notify listeners - do it in a microtask to avoid scheduling react updates
