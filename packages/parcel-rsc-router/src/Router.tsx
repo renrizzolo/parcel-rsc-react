@@ -2,8 +2,12 @@
 
 import * as React from "react";
 import { useSyncExternalStore } from "react";
-import { createHistory } from "./history.js";
-import { navigate as rscNavigate, prefetch as rscPrefetch } from "./rsc.js";
+import { createHistory, type HistoryState } from "./history.js";
+import {
+  cancelNavigation,
+  navigate as rscNavigate,
+  prefetch as rscPrefetch,
+} from "./rsc.js";
 import { RouteData } from "./types.js";
 import { getPathData } from "./util.js";
 
@@ -53,6 +57,57 @@ export function useCurrentRoute() {
 
 const history = createHistory();
 
+let scrollRevision = 0;
+const scrollListeners = new Set<() => void>();
+
+function notifyScrollRestore() {
+  scrollRevision += 1;
+  // Queue in a microtask because rscNavigate's commit callback runs inside
+  // RSCRoot's useInsertionEffect, where scheduling React updates directly is disallowed.
+  queueMicrotask(() => {
+    scrollListeners.forEach((listener) => listener());
+  });
+}
+
+function subscribeScrollRestore(listener: () => void) {
+  scrollListeners.add(listener);
+  return () => {
+    scrollListeners.delete(listener);
+  };
+}
+
+function getScrollRevision() {
+  return scrollRevision;
+}
+
+function getSsrScrollRevision() {
+  return 0;
+}
+
+function restoreScroll(hash: string | undefined, state: HistoryState | null) {
+  // hash scrolling takes priority
+  if (hash) {
+    try {
+      const id = decodeURIComponent(hash.slice(1));
+      const element =
+        document.getElementById(id) ?? document.querySelector(hash);
+      if (element) {
+        element.scrollIntoView();
+        return;
+      }
+    } catch {
+      // Ignore invalid CSS selector syntax in hash
+    }
+  }
+
+  // otherwise use saved scroll position
+  if (state?.scrollY !== undefined) {
+    window.scrollTo(state.scrollX, state.scrollY);
+  } else {
+    window.scrollTo(0, 0);
+  }
+}
+
 const ssrSnapshot = {
   location: null,
   state: null,
@@ -68,10 +123,23 @@ export const RouterProvider = ({
   routes: RouteData[];
 }) => {
   // subscribe to history changes
-  const { location, state } = useSyncExternalStore(
+  const { location } = useSyncExternalStore(
     history.subscribe,
     history.getSnapshot,
     getSsrSnapshot
+  );
+
+  // subscribe to committed navigation scroll triggers
+  const currentScrollRevision = useSyncExternalStore(
+    subscribeScrollRestore,
+    getScrollRevision,
+    getSsrScrollRevision
+  );
+  const initialScrollRevisionRef = React.useRef(currentScrollRevision);
+  const committedPathRef = React.useRef(
+    typeof window !== "undefined"
+      ? window.location.pathname + window.location.search
+      : ""
   );
 
   const href = location?.href;
@@ -102,20 +170,31 @@ export const RouterProvider = ({
         location?.search === targetUrl.search &&
         location?.hash !== targetUrl.hash
       ) {
+        cancelNavigation();
         history.push(targetUrl.pathname + targetUrl.search + targetUrl.hash, {
           key: Math.random().toString(36).slice(2),
           scrollX: window.scrollX,
           scrollY: window.scrollY,
         });
+        notifyScrollRestore();
         return;
       }
 
       void rscNavigate(to, routes, (url) => {
-        history.push(url, {
-          key: Math.random().toString(36).slice(2),
-          scrollX: 0,
-          scrollY: 0,
-        });
+        const currentUrl =
+          window.location.pathname +
+          window.location.search +
+          window.location.hash;
+        if (url !== currentUrl) {
+          history.push(url, {
+            key: Math.random().toString(36).slice(2),
+            scrollX: 0,
+            scrollY: 0,
+          });
+        }
+        committedPathRef.current =
+          window.location.pathname + window.location.search;
+        notifyScrollRestore();
       });
     },
     [routes, href, location?.pathname, location?.search, location?.hash]
@@ -135,13 +214,25 @@ export const RouterProvider = ({
 
   React.useEffect(() => {
     const handlePopState = () => {
+      const nextPath = window.location.pathname + window.location.search;
+
+      // If only hash changed on the current page, skip RSC refetch and scroll directly
+      if (nextPath === committedPathRef.current) {
+        cancelNavigation();
+        notifyScrollRestore();
+        return;
+      }
+
       void rscNavigate(
-        window.location.pathname,
+        window.location.pathname +
+          window.location.search +
+          window.location.hash,
         routes,
         () => {
-          // noop, history is already updated
-        },
-        { push: false }
+          committedPathRef.current =
+            window.location.pathname + window.location.search;
+          notifyScrollRestore();
+        }
       );
     };
 
@@ -150,28 +241,12 @@ export const RouterProvider = ({
   }, [routes]);
 
   useIsomorphicLayoutEffect(() => {
-    // hash scrolling takes priority
-    if (location?.hash) {
-      try {
-        const id = decodeURIComponent(location.hash.slice(1));
-        const element =
-          document.getElementById(id) ?? document.querySelector(location.hash);
-        if (element) {
-          element.scrollIntoView();
-          return;
-        }
-      } catch {
-        // Ignore invalid CSS selector syntax in hash
-      }
+    if (currentScrollRevision === initialScrollRevisionRef.current) {
+      return;
     }
 
-    // otherwise use saved scroll position
-    if (state?.scrollY !== undefined) {
-      window.scrollTo(state.scrollX, state.scrollY);
-    } else {
-      window.scrollTo(0, 0);
-    }
-  }, [location?.pathname, location?.hash, state]);
+    restoreScroll(window.location.hash, history.snapshot.state);
+  }, [currentScrollRevision]);
 
   return (
     <RoutesContext.Provider value={routes}>
