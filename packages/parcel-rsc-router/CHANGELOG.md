@@ -1,5 +1,11 @@
 # @renr/parcel-rsc-router
 
+## 1.0.0-beta.16
+
+### Patch Changes
+
+- [#74](https://github.com/renrizzolo/parcel-rsc-react/pull/74) [`cc6c09c`](https://github.com/renrizzolo/parcel-rsc-react/commit/cc6c09c2dfd6db3eb03725d05082b1c91851c615) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Defer scroll restoration and history push until after RSC navigation commits so pages no longer scroll before the new route finishes rendering, and preserve native browser scroll restoration on page refresh (deferring `scrollRestoration = "manual"` until `load` and restoring `"auto"` on `pagehide`).
+
 ## 1.0.0-beta.15
 
 ### Patch Changes

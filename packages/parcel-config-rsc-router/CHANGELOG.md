@@ -1,5 +1,12 @@
 # @renr/parcel-config-rsc-router
 
+## 1.0.0-beta.4
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @renr/parcel-plugin-rsc-router@1.0.0-beta.23
+
 ## 1.0.0-beta.3
 
 ### Patch Changes
