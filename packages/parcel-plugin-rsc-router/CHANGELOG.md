@@ -1,5 +1,12 @@
 # @renr/parcel-reporter-rsc-router
 
+## 1.0.0-beta.23
+
+### Patch Changes
+
+- Updated dependencies [[`cc6c09c`](https://github.com/renrizzolo/parcel-rsc-react/commit/cc6c09c2dfd6db3eb03725d05082b1c91851c615)]:
+  - @renr/parcel-rsc-router@1.0.0-beta.16
+
 ## 1.0.0-beta.22
 
 ### Patch Changes
