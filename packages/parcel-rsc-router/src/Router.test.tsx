@@ -462,6 +462,24 @@ describe("Router", () => {
     expect(rscNavigate).not.toHaveBeenCalled();
   });
 
+  it("should not jump scroll on initial mount when history state already stores a scroll position", () => {
+    window.history.replaceState(
+      { key: "stored", scrollX: 25, scrollY: 600 },
+      "",
+      "http://localhost:3000/about"
+    );
+
+    vi.mocked(window.scrollTo).mockClear();
+
+    render(
+      <RouterProvider routes={mockRoutes}>
+        <TestComponent />
+      </RouterProvider>
+    );
+
+    expect(window.scrollTo).not.toHaveBeenCalled();
+  });
+
   it("should throw when useLocation is called outside RouterProvider", () => {
     const BadComponent = () => {
       useLocation();

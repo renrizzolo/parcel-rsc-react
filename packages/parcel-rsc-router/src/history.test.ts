@@ -70,4 +70,53 @@ describe("history", () => {
 
     expect(listener).not.toHaveBeenCalled();
   });
+
+  it("should restore auto scrollRestoration on pagehide and re-enable manual on bfcache pageshow", () => {
+    window.history.scrollRestoration = "auto";
+    createHistory();
+    expect(window.history.scrollRestoration).toBe("manual");
+
+    window.dispatchEvent(new Event("pagehide"));
+    expect(window.history.scrollRestoration).toBe("auto");
+
+    // Non-persisted pageshow should not override auto before load completes
+    const freshShow = new Event("pageshow");
+    Object.defineProperty(freshShow, "persisted", { value: false });
+    window.dispatchEvent(freshShow);
+    expect(window.history.scrollRestoration).toBe("auto");
+
+    // Persisted (bfcache) pageshow should re-enable manual
+    const persistedShow = new Event("pageshow");
+    Object.defineProperty(persistedShow, "persisted", { value: true });
+    window.dispatchEvent(persistedShow);
+    expect(window.history.scrollRestoration).toBe("manual");
+  });
+
+  it("should defer setting manual scrollRestoration until load when document is still loading", () => {
+    const readyStateDescriptor = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      "readyState"
+    );
+    Object.defineProperty(document, "readyState", {
+      configurable: true,
+      get: () => "interactive",
+    });
+
+    try {
+      window.history.scrollRestoration = "auto";
+      createHistory();
+
+      // Must remain "auto" while document is still loading so native reload scroll restoration runs
+      expect(window.history.scrollRestoration).toBe("auto");
+
+      window.dispatchEvent(new Event("load"));
+      expect(window.history.scrollRestoration).toBe("manual");
+    } finally {
+      if (readyStateDescriptor) {
+        Object.defineProperty(document, "readyState", readyStateDescriptor);
+      } else {
+        delete (document as { readyState?: string }).readyState;
+      }
+    }
+  });
 });
