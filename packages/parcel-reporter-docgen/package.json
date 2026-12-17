@@ -34,7 +34,7 @@
     }
   },
   "engines": {
-    "parcel": "^3.0.0-alpha.3"
+    "parcel": "^3.0.0-alpha.5"
   },
   "parcel": {
     "abi": 1,
@@ -63,7 +63,7 @@
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   },
   "devDependencies": {
-    "@types/node": "^25.6.2"
+    "@types/node": "^26.6.12"
   },
   "publishConfig": {
     "access": "public"
