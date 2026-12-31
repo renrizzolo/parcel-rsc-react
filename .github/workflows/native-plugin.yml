@@ -8,7 +8,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: parcel-bundler/parcel/.github/workflows/native-plugin.yml@v3.0.0-alpha.3
+    uses: parcel-bundler/parcel/.github/workflows/native-plugin.yml@v3.0.0-alpha.6
     with:
       paths: |
         packages/parcel-plugin-rsc-router

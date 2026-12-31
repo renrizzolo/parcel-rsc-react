@@ -1,7 +1,26 @@
 {
-  "extends": "@parcel/config-default",
+  "extends": "@parcel/config-rsc",
+  "resolvers": [
+    {
+      "plugin": "@renr/parcel-plugin-rsc-router",
+      "configBindings": { "": "" }
+    },
+    "..."
+  ],
   "transformers": {
-    "routes.ts": ["@renr/parcel-plugin-rsc-router", "..."]
+    "routes.ts": [
+      {
+        "plugin": "@renr/parcel-plugin-rsc-router",
+        "configBindings": { "": "" }
+      },
+      "..."
+    ]
   },
-  "reporters": ["...", "@renr/parcel-plugin-rsc-router"]
+  "reporters": [
+    "...",
+    {
+      "plugin": "@renr/parcel-plugin-rsc-router",
+      "configBindings": { "": "" }
+    }
+  ]
 }

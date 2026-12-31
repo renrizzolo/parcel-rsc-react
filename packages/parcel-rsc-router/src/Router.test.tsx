@@ -14,12 +14,17 @@ import {
   useRouter,
 } from "./Router.js";
 import { Link } from "./Link.js";
-import { navigate as rscNavigate, prefetch as rscPrefetch } from "./rsc.js";
+import {
+  clearFetchCache,
+  navigate as rscNavigate,
+  prefetch as rscPrefetch,
+} from "./rsc.js";
 import { RouteData } from "./types.js";
 
 // Mock rscNavigate and rscPrefetch
 vi.mock("./rsc", () => ({
   cancelNavigation: vi.fn(),
+  clearFetchCache: vi.fn(),
   navigate: vi.fn(),
   prefetch: vi.fn(),
 }));
@@ -489,5 +494,34 @@ describe("Router", () => {
     expect(() => render(<BadComponent />)).toThrow(
       "useLocation must be used within a RouterProvider"
     );
+  });
+
+  it("should prevent default, clear fetch cache, and refetch current route on parcelhmrreload", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "http://localhost:3000/about?tab=1#top"
+    );
+
+    render(
+      <RouterProvider routes={mockRoutes}>
+        <TestComponent />
+      </RouterProvider>
+    );
+
+    const event = new Event("parcelhmrreload", { cancelable: true });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(clearFetchCache).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(rscNavigate).toHaveBeenCalledWith(
+        "/about?tab=1#top",
+        mockRoutes,
+        expect.any(Function)
+      );
+    });
   });
 });

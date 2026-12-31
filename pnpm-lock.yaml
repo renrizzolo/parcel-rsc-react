@@ -40,7 +40,7 @@ overrides:
   vitest@>=2.1.0 <4.1.11: '>=4.1.11 <5.0.0'
 
 patchedDependencies:
-  parcel@3.0.0-alpha.3: 8e33efefaa2290469cc436ca4a75117adec29105412405944f861066d5dcd7a9
+  parcel@3.0.0-alpha.6: 98b5d2317c4ce33d4b4c029a0e5477db822d749f541262f0dd609066a2f1a6b1
 
 importers:
 
@@ -89,8 +89,8 @@ importers:
         specifier: ^0.2.0-alpha.2
         version: 0.2.0-alpha.2
       '@parcel/rsc':
-        specifier: ^3.0.0-alpha.3
-        version: 3.0.0-alpha.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: ^3.0.0-alpha.6
+        version: 3.0.0-alpha.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@renr/parcel-rsc-router':
         specifier: workspace:*
         version: link:../../packages/parcel-rsc-router
@@ -120,8 +120,8 @@ importers:
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.0)
       parcel:
-        specifier: ^3.0.0-alpha.3
-        version: 3.0.0-alpha.3(patch_hash=8e33efefaa2290469cc436ca4a75117adec29105412405944f861066d5dcd7a9)
+        specifier: ^3.0.0-alpha.6
+        version: 3.0.0-alpha.6(patch_hash=98b5d2317c4ce33d4b4c029a0e5477db822d749f541262f0dd609066a2f1a6b1)
       shiki:
         specifier: ^4.5.0
         version: 4.5.0
@@ -194,8 +194,8 @@ importers:
         version: 19.3.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
     devDependencies:
       '@parcel/rsc':
-        specifier: ^3.0.0-alpha.3
-        version: 3.0.0-alpha.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        specifier: ^3.0.0-alpha.6
+        version: 3.0.0-alpha.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@types/node':
         specifier: ^25.6.2
         version: 25.6.2
@@ -1024,52 +1024,52 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@parcel/parcel3-darwin-arm64@3.0.0-alpha.3':
-    resolution: {integrity: sha512-RFRnqTNDR7VSK2jw0XnYlNBZngaj8Q9OLLW7Wx7uUTgWDBMO3xcO/4SrVZIO1sBifD17Y+H8R8avjlpGD+S/mg==}
+  '@parcel/parcel3-darwin-arm64@3.0.0-alpha.6':
+    resolution: {integrity: sha512-2kQxeW1lj+P0rL9WLLThscW+AYEQNRDS0D8pSriWt9m7HuvHIavO31dxhWXqfmF0xQMp5/G68UGrLFzKh44S7A==}
     cpu: [arm64]
     os: [darwin]
 
-  '@parcel/parcel3-darwin-x64@3.0.0-alpha.3':
-    resolution: {integrity: sha512-lGLIS8SLmNSCJSMK3j49DeW/8HYP9vIEiesiu2wlf61kyZ9XY93VzeV3a0ZRDmxZ906GH5ul3QZ73osKSRyyew==}
+  '@parcel/parcel3-darwin-x64@3.0.0-alpha.6':
+    resolution: {integrity: sha512-1FrRWtKxaZ5MGYcBF5HHmrt/HhYXI9NmXj2UMYMqCsKHSm9x9pqQCkLQiDse1grnUGCl9VAuOOXHzUa00FuMxA==}
     cpu: [x64]
     os: [darwin]
 
-  '@parcel/parcel3-linux-arm64-musl@3.0.0-alpha.3':
-    resolution: {integrity: sha512-cwQQOQPC5Y2sXKCVMs4oazgSkVaqV7/jkGPxEEI6cqqWM0pmgKIGdV7ek3MFIlkYuGh+9lDFU/nwXaSb4uN5uQ==}
+  '@parcel/parcel3-linux-arm64-musl@3.0.0-alpha.6':
+    resolution: {integrity: sha512-as2oUV7lP8OhGkr3xM3wmPTdUAtPsIsO0ZSdqmThcR0A1qZILAzV8ypEuQqAkRRVZFB80bzKHyvhd7odGWTrFw==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@parcel/parcel3-linux-arm64@3.0.0-alpha.3':
-    resolution: {integrity: sha512-fSOvytq/MjmxMGSPIePeEWMwTGxL6ZU4YxWIxLZkdTggb4svDP3cvlANtk52yiQWRKCZ32FPtApAaW2U/Kk0yQ==}
+  '@parcel/parcel3-linux-arm64@3.0.0-alpha.6':
+    resolution: {integrity: sha512-bOIbpXzLOpRPJU8huNDEveBEbohZHcN6FtWpSdxkubEEVU1nzsvEPNd7VzKSGDfs3LnKVlRrg9ZJSYVAAPh+eA==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@parcel/parcel3-linux-x64-musl@3.0.0-alpha.3':
-    resolution: {integrity: sha512-TjI/P26JiO5y07VGCX+HrghFUJNina1Vr/WXVpSmD2tQnEUKGnECosuYBKJMLe515C+XloSPo3+9e/AkM4Mp2w==}
+  '@parcel/parcel3-linux-x64-musl@3.0.0-alpha.6':
+    resolution: {integrity: sha512-EbtrHcJ+Kkwty4pVYZjDV3ujsvPnScstRU0PHaBMSEm9Gf9VF7FtGnSIspPeSj22Ph3MjNYjQSkuHW/MM0MPLQ==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@parcel/parcel3-linux-x64@3.0.0-alpha.3':
-    resolution: {integrity: sha512-BiRU/O8GYbRRuLkHhjNjQhu5eOQ3yC4tQpG+WzImONK2sJG0bI1JPOPVie/+W7ons2kXB8lPjh1SRj25+KaKAg==}
+  '@parcel/parcel3-linux-x64@3.0.0-alpha.6':
+    resolution: {integrity: sha512-0hpR/qGBlfBVHOdm3ezHiuqJHFu6PtxLsXzfrzth/FNF/koTXN7DA0bM7nv6+WfNs9hgB0C9CS5fXEflOrW9iQ==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@parcel/parcel3-win32-arm64@3.0.0-alpha.3':
-    resolution: {integrity: sha512-oT+pjQZQ10NVyc0GJ1VTgx76VRKLR0qDXh1ess41Ral7q/HvcJF4KiUkqsxLwUCPbFuLku5RtsgS5vFkqbfloA==}
+  '@parcel/parcel3-win32-arm64@3.0.0-alpha.6':
+    resolution: {integrity: sha512-A2nXBeywFCSCLes1GnDSerJO5OFdylMJ3t/GlQUnHLmiprn+iFCpiZLyqSReHW/mlKqXoakCtHvaX7UnsQ/oAA==}
     cpu: [arm64]
     os: [win32]
 
-  '@parcel/parcel3-win32-x64@3.0.0-alpha.3':
-    resolution: {integrity: sha512-QhkS4O/0Mo7vyMR6XI/RIp5yJyj3s7TflBWdX+U7BdJ5UuAVR+hpCIUJQq654mL5/kSBieXq//iiU/3HTE3RIg==}
+  '@parcel/parcel3-win32-x64@3.0.0-alpha.6':
+    resolution: {integrity: sha512-Zo7j+QE09341GJyyOi23fGWQqQUWvHoHYpGDVRoqgyoiK1C7ApU54bOcNCKZMG44F21skdugQHQhi2L0NpfJ8w==}
     cpu: [x64]
     os: [win32]
 
-  '@parcel/rsc@3.0.0-alpha.3':
-    resolution: {integrity: sha512-LNaehsNrp9H2DKVW+Ig7W6Cvb3WnmTZeMotwaydt6xQBDjTjcr8q/Cr94BPPKpWKWIbhG0OuzMElP5Xnu4pKPw==}
+  '@parcel/rsc@3.0.0-alpha.6':
+    resolution: {integrity: sha512-VyXfxKyrNE1Az6O7L4S0nWW8n48Rs4QUwD8eg9wDcToYs8LHMjlwfrqpyJXcH81kIiQRLcyI9WsazTEebTiXTg==}
     peerDependencies:
       react: ^19.1.0
       react-dom: ^19.1.0
@@ -1687,6 +1687,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -1980,8 +1981,8 @@ packages:
   package-manager-detector@1.9.0:
     resolution: {integrity: sha512-zAMfbta9nPA8AKkA4WdmNAT8R8s6Dk0/xwPsqNnRidMFcLo1YkLuPDTgs2f64XdzS8vbLNnoJ+uUIkgbz7oRHA==}
 
-  parcel@3.0.0-alpha.3:
-    resolution: {integrity: sha512-XTbBrkke2N3GG0YlRoosSkoho1OBw734bLHt43R2jYYCV5KSoiOu+bP2/hTPed54ULSYADvNI97MxRF8H4QExw==}
+  parcel@3.0.0-alpha.6:
+    resolution: {integrity: sha512-pBuxZavHckzyq17vrtRSANnRsyaZ/UqYb8oeVB/r9dPLUpYJmDkisB/bo9Qfslryf2hpGDNbQDvlcVDy04fT1w==}
     engines: {node: '>= 18'}
     hasBin: true
 
@@ -2953,31 +2954,31 @@ snapshots:
   '@oxlint/binding-win32-x64-msvc@1.86.0':
     optional: true
 
-  '@parcel/parcel3-darwin-arm64@3.0.0-alpha.3':
+  '@parcel/parcel3-darwin-arm64@3.0.0-alpha.6':
     optional: true
 
-  '@parcel/parcel3-darwin-x64@3.0.0-alpha.3':
+  '@parcel/parcel3-darwin-x64@3.0.0-alpha.6':
     optional: true
 
-  '@parcel/parcel3-linux-arm64-musl@3.0.0-alpha.3':
+  '@parcel/parcel3-linux-arm64-musl@3.0.0-alpha.6':
     optional: true
 
-  '@parcel/parcel3-linux-arm64@3.0.0-alpha.3':
+  '@parcel/parcel3-linux-arm64@3.0.0-alpha.6':
     optional: true
 
-  '@parcel/parcel3-linux-x64-musl@3.0.0-alpha.3':
+  '@parcel/parcel3-linux-x64-musl@3.0.0-alpha.6':
     optional: true
 
-  '@parcel/parcel3-linux-x64@3.0.0-alpha.3':
+  '@parcel/parcel3-linux-x64@3.0.0-alpha.6':
     optional: true
 
-  '@parcel/parcel3-win32-arm64@3.0.0-alpha.3':
+  '@parcel/parcel3-win32-arm64@3.0.0-alpha.6':
     optional: true
 
-  '@parcel/parcel3-win32-x64@3.0.0-alpha.3':
+  '@parcel/parcel3-win32-x64@3.0.0-alpha.6':
     optional: true
 
-  '@parcel/rsc@3.0.0-alpha.3(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+  '@parcel/rsc@3.0.0-alpha.6(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
@@ -3706,16 +3707,16 @@ snapshots:
 
   package-manager-detector@1.9.0: {}
 
-  parcel@3.0.0-alpha.3(patch_hash=8e33efefaa2290469cc436ca4a75117adec29105412405944f861066d5dcd7a9):
+  parcel@3.0.0-alpha.6(patch_hash=98b5d2317c4ce33d4b4c029a0e5477db822d749f541262f0dd609066a2f1a6b1):
     optionalDependencies:
-      '@parcel/parcel3-darwin-arm64': 3.0.0-alpha.3
-      '@parcel/parcel3-darwin-x64': 3.0.0-alpha.3
-      '@parcel/parcel3-linux-arm64': 3.0.0-alpha.3
-      '@parcel/parcel3-linux-arm64-musl': 3.0.0-alpha.3
-      '@parcel/parcel3-linux-x64': 3.0.0-alpha.3
-      '@parcel/parcel3-linux-x64-musl': 3.0.0-alpha.3
-      '@parcel/parcel3-win32-arm64': 3.0.0-alpha.3
-      '@parcel/parcel3-win32-x64': 3.0.0-alpha.3
+      '@parcel/parcel3-darwin-arm64': 3.0.0-alpha.6
+      '@parcel/parcel3-darwin-x64': 3.0.0-alpha.6
+      '@parcel/parcel3-linux-arm64': 3.0.0-alpha.6
+      '@parcel/parcel3-linux-arm64-musl': 3.0.0-alpha.6
+      '@parcel/parcel3-linux-x64': 3.0.0-alpha.6
+      '@parcel/parcel3-linux-x64-musl': 3.0.0-alpha.6
+      '@parcel/parcel3-win32-arm64': 3.0.0-alpha.6
+      '@parcel/parcel3-win32-x64': 3.0.0-alpha.6
 
   parse5@8.0.1:
     dependencies:

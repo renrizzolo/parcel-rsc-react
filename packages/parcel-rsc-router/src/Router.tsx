@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import { createHistory, type HistoryState } from "./history.js";
 import {
   cancelNavigation,
+  clearFetchCache,
   navigate as rscNavigate,
   prefetch as rscPrefetch,
 } from "./rsc.js";
@@ -238,6 +239,26 @@ export const RouterProvider = ({
 
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
+  }, [routes]);
+
+  React.useEffect(() => {
+    const handleHmrReload = (event: Event) => {
+      event.preventDefault();
+      clearFetchCache();
+      void rscNavigate(
+        window.location.pathname +
+          window.location.search +
+          window.location.hash,
+        routes,
+        () => {
+          committedPathRef.current =
+            window.location.pathname + window.location.search;
+        }
+      );
+    };
+
+    window.addEventListener("parcelhmrreload", handleHmrReload);
+    return () => window.removeEventListener("parcelhmrreload", handleHmrReload);
   }, [routes]);
 
   useIsomorphicLayoutEffect(() => {
