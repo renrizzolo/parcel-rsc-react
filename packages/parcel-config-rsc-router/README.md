@@ -1,6 +1,6 @@
 # @renr/parcel-config-rsc-router
 
-Shared Parcel v3 configuration preset that wires up [`@renr/parcel-plugin-rsc-router`](../parcel-plugin-rsc-router) across Parcel's `transformers` and `reporters` pipelines.
+Shared Parcel v3 configuration preset that wires up [`@renr/parcel-plugin-rsc-router`](../parcel-plugin-rsc-router) across Parcel's `resolvers`, `transformers`, and `reporters` pipelines.
 
 ## Installation
 
@@ -72,7 +72,7 @@ To write the generated routes file to a custom location (for example `src/routes
 }
 ```
 
-The plugin uses Parcel 3 alpha 6's `EntryResolver`, virtual module `Resolver.load`, and `generateOutputs` hooks, so `routes.ts` stays a pure TypeScript module with no injected prerender footer.
+The plugin uses Parcel 3 alpha 6's virtual module `Resolver.load` and `BundleGraph.assets_tagged` hooks, so `routes.ts` stays a pure TypeScript module on disk with no injected prerender footer.
 
 If you rename the generated file to something other than `routes.ts` (for example `"output": "routes/index.ts"`), update `package.json#source` to `"routes/index.ts"` and add a `transformers` entry in `.parcelrc`:
 

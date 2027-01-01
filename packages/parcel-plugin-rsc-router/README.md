@@ -1,6 +1,6 @@
 # @renr/parcel-plugin-rsc-router
 
-A native Parcel v3 plugin (reporter + transformer) that scans RSC page files, generates typed filesystem route definitions on build, and statically prerenders HTML and RSC payloads.
+A native Parcel v3 plugin (resolver + transformer + reporter) that scans RSC page files, generates typed filesystem route definitions on build, and statically prerenders HTML and RSC payloads.
 
 Pair with [`@renr/parcel-rsc-router`](https://github.com/renrizzolo/parcel-rsc-react/tree/main/packages/parcel-rsc-router) for type-safe client-side navigation in Parcel static RSC applications.
 
@@ -38,11 +38,12 @@ yarn add -D @renr/parcel-plugin-rsc-router
 }
 ```
 
-**Manual `.parcelrc` setup** (register `@renr/parcel-plugin-rsc-router` in both `transformers` for `routes.ts` and `reporters`):
+**Manual `.parcelrc` setup** (register `@renr/parcel-plugin-rsc-router` in `resolvers`, `transformers` for `routes.ts`, and `reporters`):
 
 ```json
 {
-  "extends": "@parcel/config-default",
+  "extends": "@parcel/config-rsc",
+  "resolvers": ["@renr/parcel-plugin-rsc-router", "..."],
   "transformers": {
     "routes.ts": ["@renr/parcel-plugin-rsc-router", "..."]
   },
@@ -50,15 +51,16 @@ yarn add -D @renr/parcel-plugin-rsc-router
 }
 ```
 
-Why both? Parcel `.parcelrc` lists plugins by the pipeline stage they participate in. Inside one native package, `@renr/parcel-plugin-rsc-router` handles three distinct phases:
+Why all three? Parcel `.parcelrc` lists plugins by the pipeline stage they participate in. Inside one native package, `@renr/parcel-plugin-rsc-router` handles four distinct hooks:
 
 1. **`build_start` (Reporter)**: scans `src/pages/**/*` and writes the clean, typed `routes.ts` to disk before bundling.
-2. **`transform` on `routes.ts` (Transformer)**: runs **only** in the `ReactServer` environment to append an in-memory `prerenderStaticSite` + parallel `Promise.all` dynamic `import(...)` bootstrap footer, leaving `routes.ts` clean on disk and untouched for `ReactClient` imports.
-3. **`build_success` (Reporter)**: runs the built `ReactServer` `routes.js` bundle to write static `.html` and `.rsc` files to your target `distDir`. In development mode, it reuses a persistent Node worker (using `module.registerHooks` to cache-bust rebuilt bundles while keeping externalized `node_modules` warm) and incrementally re-prerenders only the changed page route(s) when a single page changes, falling back to a full prerender whenever shared code, layouts, or client assets change.
+2. **`transform` on `routes.ts` (Transformer)**: runs **only** in server environments (`Node`, `Bun`, `Deno`, `Workerd`, `ReactServer`) to append an in-memory `import "virtual:parcel-rsc-router/prerender";`, keeping `routes.ts` clean on disk and untouched for client imports.
+3. **`resolve` / `load` (Resolver)**: resolves `virtual:parcel-rsc-router/prerender` to an in-memory virtual module (`__parcel_rsc_prerender__.ts`) tagged with `PRERENDER_ENTRY` that generates the `prerenderStaticSite` bootstrap and parallel `Promise.all` dynamic `import(...)` calls, watching `pages_dir` via `options.glob(...)` so adding/removing pages invalidates only the virtual module.
+4. **`build_success` (Reporter)**: locates the server JS bundle containing the `PRERENDER_ENTRY`-tagged asset via `BundleGraph::assets_tagged` and runs it to write static `.html` and `.rsc` files to your target `distDir`. In development mode, it reuses a persistent Node worker (using `module.registerHooks` to cache-bust rebuilt bundles while keeping externalized `node_modules` warm) and incrementally re-prerenders only the changed page route(s) when a single page changes, falling back to a full prerender whenever shared code, layouts, or client assets change.
 
 ### 2. Configure `package.json`
 
-Point Parcel's `source` at your generated `routes.ts` entrypoint with a `react-server` target, and configure `@renr/parcel-plugin-rsc-router`:
+Point Parcel's `source` at your generated `routes.ts` entrypoint and configure `@renr/parcel-plugin-rsc-router` (no `"context": "react-server"` needed when extending `@renr/parcel-config-rsc-router` or `@parcel/config-rsc`):
 
 ```json
 {
@@ -68,7 +70,6 @@ Point Parcel's `source` at your generated `routes.ts` entrypoint with a `react-s
   },
   "targets": {
     "default": {
-      "context": "react-server",
       "distDir": "dist"
     }
   }
@@ -93,7 +94,6 @@ Whenever you change `"output"`, **you must also update `package.json#source`** (
   },
   "targets": {
     "default": {
-      "context": "react-server",
       "distDir": "dist"
     }
   }
@@ -126,7 +126,6 @@ If you use a filename other than `routes.ts` (such as `"output": "routes/index.t
   },
   "targets": {
     "default": {
-      "context": "react-server",
       "distDir": "dist"
     }
   }

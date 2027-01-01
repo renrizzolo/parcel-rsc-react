@@ -18,3 +18,4 @@ export {
   useLocation,
   useRouter,
 } from "./Router.js";
+export { clearFetchCache } from "./rsc.js";

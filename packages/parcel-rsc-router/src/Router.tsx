@@ -242,6 +242,9 @@ export const RouterProvider = ({
   }, [routes]);
 
   React.useEffect(() => {
+    // Intercept Parcel's full-page HMR reload to refetch the active RSC route in place.
+    // Note: this also suppresses reloads for unaccepted client-only module changes,
+    // which require a manual refresh (matching @parcel/rsc's HMR behavior).
     const handleHmrReload = (event: Event) => {
       event.preventDefault();
       clearFetchCache();
