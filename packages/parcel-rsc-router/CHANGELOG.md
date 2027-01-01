@@ -1,5 +1,16 @@
 # @renr/parcel-rsc-router
 
+## 1.0.0-beta.17
+
+### Minor Changes
+
+- [#76](https://github.com/renrizzolo/parcel-rsc-react/pull/76) [`0c43c23`](https://github.com/renrizzolo/parcel-rsc-react/commit/0c43c23025dc90048017c2eacd6c463fbb00eb80) Thanks [@renrizzolo](https://github.com/renrizzolo)! - Upgrade Parcel and `@parcel/rsc` support to `3.0.0-alpha.6`.
+
+  - `@renr/parcel-config-rsc-router`: extend `@parcel/config-rsc` instead of `@parcel/config-default`, bind preset config via `configBindings`, and register `resolvers` for the virtual prerender module.
+  - `@renr/parcel-plugin-rsc-router`: pin `parcel-plugin` to `v3.0.0-alpha.6`, handle runtime server environments (`Node`, `Bun`, `Deno`, `Workerd`) instead of deprecated `Environment::ReactServer`, move the prerender entry to a `Resolver::load` virtual module tagged with `Tag` (`BundleGraph::assets_tagged`), and keep `routes.ts` on disk as pure TypeScript.
+  - `@renr/parcel-reporter-docgen`: pin `parcel-plugin` to `v3.0.0-alpha.6` and bump `engines.parcel`.
+  - `@renr/parcel-rsc-router`: handle `parcelhmrreload` events by clearing the fetch cache and re-fetching the active RSC route in place.
+
 ## 1.0.0-beta.16
 
 ### Patch Changes
