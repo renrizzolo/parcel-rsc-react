@@ -108,7 +108,11 @@ impl RscRouterPlugin {
       .path()
       .parent()
       .filter(|p| !p.as_os_str().is_empty())
-      .map(Path::to_path_buf);
+      .map(Path::to_path_buf)
+      .filter(|dir| {
+        let pkg = load_package_json(&dir.join("package.json"), options);
+        !is_own_or_node_modules_dir(dir, pkg.as_ref())
+      });
     let project_root = options.project_root();
     let cwd_opt = std::env::current_dir().ok();
 
@@ -433,37 +437,24 @@ impl Plugin for RscRouterPlugin {
       .map(|a| a.index())
       .collect();
 
-    let candidate_bundle = if !tagged_assets.is_empty() {
-      event.bundle_graph.bundles().find_map(|bundle| {
-        let is_server_js = bundle.asset_type() == "js"
-          && is_server_environment(bundle.target().environment());
-        if !is_server_js {
-          return None;
-        }
-        let contains_tagged = bundle.assets().any(|idx| tagged_assets.contains(&idx));
-        if contains_tagged {
-          let dist_path = bundle.dist_path()?;
-          Some((dist_path, bundle.target().dist_dir()))
-        } else {
-          None
-        }
-      })
-    } else {
-      // Fallback for legacy configs without the virtual module resolver.
-      event.bundle_graph.bundles().find_map(|bundle| {
-        let is_server_js = bundle.asset_type() == "js"
-          && is_server_environment(bundle.target().environment());
-        if !is_server_js {
-          return None;
-        }
+    if tagged_assets.is_empty() {
+      return Ok(());
+    }
+
+    let candidate_bundle = event.bundle_graph.bundles().find_map(|bundle| {
+      let is_server_js =
+        bundle.asset_type() == "js" && is_server_environment(bundle.target().environment());
+      if !is_server_js {
+        return None;
+      }
+      let contains_tagged = bundle.assets().any(|idx| tagged_assets.contains(&idx));
+      if contains_tagged {
         let dist_path = bundle.dist_path()?;
-        let bytes = fs::read(&dist_path).ok()?;
-        std::str::from_utf8(&bytes)
-          .ok()?
-          .contains("PARCEL_RSC_PRERENDER")
-          .then(|| (dist_path, bundle.target().dist_dir()))
-      })
-    };
+        Some((dist_path, bundle.target().dist_dir()))
+      } else {
+        None
+      }
+    });
 
     let Some((bundle_path, dist_dir)) = candidate_bundle else {
       return Ok(());

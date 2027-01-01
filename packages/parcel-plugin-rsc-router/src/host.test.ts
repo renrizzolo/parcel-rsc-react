@@ -85,13 +85,53 @@ function createSamplePages(appDir: string) {
   );
 }
 
-function runParcelBuild(appDir: string, cwd: string) {
+function installPrerenderStubFixture(baseDir: string) {
+  const routerDir = path.join(baseDir, "node_modules/@renr/parcel-rsc-router");
+  fs.mkdirSync(routerDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(routerDir, "package.json"),
+    JSON.stringify(
+      {
+        name: "@renr/parcel-rsc-router",
+        version: "0.0.0-test",
+        type: "module",
+        exports: {
+          ".": "./index.mjs",
+          "./prerender": "./prerender.mjs",
+        },
+      },
+      null,
+      2
+    )
+  );
+  fs.writeFileSync(path.join(routerDir, "index.mjs"), "export {};\n");
+  fs.writeFileSync(
+    path.join(routerDir, "prerender.mjs"),
+    `import fs from "node:fs";
+import path from "node:path";
+
+export async function prerenderStaticSite({ routes, pages, outDir }) {
+  const targetDir = outDir || process.env.PARCEL_RSC_OUT_DIR || "dist";
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(targetDir, "prerender-invoked.json"),
+    JSON.stringify({
+      routes: routes.map((r) => r.path),
+      pageKeys: Object.keys(pages).sort(),
+    })
+  );
+}
+`
+  );
+}
+
+function runParcelBuild(appDir: string, cwd: string, entry = "entry.js") {
   return spawnSync(
     process.execPath,
     [
       parcelBin,
       "build",
-      path.join(appDir, "entry.js"),
+      path.join(appDir, entry),
       "--config",
       path.join(appDir, ".parcelrc"),
       "--dist-dir",
@@ -320,6 +360,128 @@ describe("native plugin host integration (Parcel v3 C ABI)", () => {
       expect(routesContent).toContain('"/blog/post"');
       expect(routesContent).toContain('"/index.html"');
       expect(routesContent).not.toContain("prerenderStaticSite");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves preset configBindings from .parcelrc when extending @renr/parcel-config-rsc-router", () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "parcel-native-plugin-preset-bindings-")
+    );
+
+    try {
+      createSamplePages(tmpDir);
+      installNativePluginFixture(tmpDir);
+      installConfigPackageFixture(tmpDir);
+
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify(
+          {
+            name: "preset-bindings-fixture",
+            private: true,
+          },
+          null,
+          2
+        )
+      );
+
+      fs.writeFileSync(
+        path.join(tmpDir, ".parcelrc"),
+        JSON.stringify(
+          {
+            extends: {
+              preset: "@renr/parcel-config-rsc-router",
+              config: {
+                source: "src/pages/**/*.tsx",
+                output: "src/routes.ts",
+              },
+            },
+          },
+          null,
+          2
+        )
+      );
+
+      const result = runParcelBuild(tmpDir, tmpDir);
+      expect(result.status, result.stderr || result.stdout).toBe(0);
+
+      const routesFile = path.join(tmpDir, "src/routes.ts");
+      expect(fs.existsSync(routesFile)).toBe(true);
+
+      const routesContent = fs.readFileSync(routesFile, "utf8");
+      expect(routesContent).toContain('"/blog/post"');
+      expect(routesContent).toContain('"/index.html"');
+      expect(routesContent).not.toContain("prerenderStaticSite");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves virtual prerender module, tags bundle, and executes prerender when building routes.ts", () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "parcel-native-plugin-virtual-prerender-")
+    );
+
+    try {
+      createSamplePages(tmpDir);
+      installNativePluginFixture(tmpDir);
+      installConfigPackageFixture(tmpDir);
+      installPrerenderStubFixture(tmpDir);
+
+      // Parcel resolves the CLI entry before build_start runs, so seed an initial routes.ts.
+      const routesFile = path.join(tmpDir, "src/routes.ts");
+      fs.writeFileSync(routesFile, "export const flatRoutes = [];\n");
+
+      fs.writeFileSync(
+        path.join(tmpDir, "package.json"),
+        JSON.stringify(
+          {
+            name: "virtual-prerender-fixture",
+            private: true,
+            "@renr/parcel-plugin-rsc-router": {
+              source: "src/pages/**/*.tsx",
+              output: "src/routes.ts",
+            },
+          },
+          null,
+          2
+        )
+      );
+
+      fs.writeFileSync(
+        path.join(tmpDir, ".parcelrc"),
+        JSON.stringify(
+          {
+            extends: "@renr/parcel-config-rsc-router",
+          },
+          null,
+          2
+        )
+      );
+
+      const result = runParcelBuild(tmpDir, tmpDir, "src/routes.ts");
+      expect(result.status, result.stderr || result.stdout).toBe(0);
+
+      // routes.ts on disk remains pure TypeScript without any injected prerender footer or virtual import.
+      const routesContent = fs.readFileSync(routesFile, "utf8");
+      expect(routesContent).not.toContain("prerenderStaticSite");
+      expect(routesContent).not.toContain(
+        "virtual:parcel-rsc-router/prerender"
+      );
+
+      // build_success found the PRERENDER_ENTRY-tagged server bundle and ran prerenderStaticSite.
+      const markerPath = path.join(tmpDir, "dist/prerender-invoked.json");
+      expect(fs.existsSync(markerPath), result.stderr || result.stdout).toBe(
+        true
+      );
+      const marker = JSON.parse(fs.readFileSync(markerPath, "utf8")) as {
+        routes: string[];
+        pageKeys: string[];
+      };
+      expect(marker.routes).toEqual(["/", "/blog/post"]);
+      expect(marker.pageKeys).toEqual(["/blog/post.html", "/index.html"]);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
