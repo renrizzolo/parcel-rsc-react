@@ -93,8 +93,7 @@ dependencies = [
 [[package]]
 name = "parcel-plugin"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69e0aba8411ed253f9178294000c2064773de67224dd2a6bd17768d7bda443d4"
+source = "git+https://github.com/parcel-bundler/parcel?tag=v3.0.0-alpha.6#ffca38d54ce33040f999d38ba9519dcb51454f3e"
 dependencies = [
  "sha2-const-stable",
 ]

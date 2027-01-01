@@ -55,6 +55,17 @@ function installConfigPackageFixture(baseDir: string) {
     path.join(configPackageRoot, "index.json"),
     path.join(configDir, "index.json")
   );
+
+  // @renr/parcel-config-rsc-router extends @parcel/config-rsc, whose linker imports @parcel/rsc/runtime/server.
+  const rscSrc = path.join(
+    repoRoot,
+    "apps/my-static-site/node_modules/@parcel/rsc"
+  );
+  const rscDest = path.join(baseDir, "node_modules/@parcel/rsc");
+  fs.mkdirSync(path.dirname(rscDest), { recursive: true });
+  if (!fs.existsSync(rscDest)) {
+    fs.symlinkSync(rscSrc, rscDest, "junction");
+  }
 }
 
 function createSamplePages(appDir: string) {

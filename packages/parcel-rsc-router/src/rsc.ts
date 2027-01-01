@@ -102,6 +102,10 @@ async function fetchRSCWithPreloadCache<T>(
 
 export const fetchCache = new Map<string | URL | Request, Promise<unknown>>();
 
+export function clearFetchCache() {
+  fetchCache.clear();
+}
+
 export async function prefetch(
   pathname: string,
   routes: RouteData[],

@@ -9,7 +9,6 @@
   },
   "targets": {
     "default": {
-      "context": "react-server",
       "distDir": "dist",
       "includeNodeModules": {
         "shiki": false
@@ -28,7 +27,7 @@
   "dependencies": {
     "@cumulo/core": "^0.2.0-alpha.2",
     "@cumulo/css": "^0.2.0-alpha.2",
-    "@parcel/rsc": "^3.0.0-alpha.3",
+    "@parcel/rsc": "^3.0.0-alpha.6",
     "@renr/parcel-rsc-router": "workspace:*",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
@@ -40,7 +39,7 @@
     "@cumulo/parcel-plugin": "^0.2.0-alpha.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "parcel": "^3.0.0-alpha.3",
+    "parcel": "^3.0.0-alpha.6",
     "shiki": "^4.5.0"
   }
 }

@@ -10,8 +10,8 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 use parcel_plugin::{
-  Asset, BuildMode, BuildSuccess, CodeFrame, CodeHighlight, Config, Diagnostic, Environment,
-  LogLevel, Options, Plugin, register_plugin,
+  Asset, BuildMode, BuildSuccess, BundleGraph, CodeFrame, CodeHighlight, Config, Dependency,
+  Diagnostic, Environment, LogLevel, Options, Plugin, ResolveResult, Tag, register_plugin, tag,
 };
 use serde::{Deserialize, Serialize};
 use wax::Glob;
@@ -20,6 +20,8 @@ const ROUTER_PACKAGE_NAME: &str = "@renr/parcel-rsc-router";
 const PACKAGE_NAME: &str = "@renr/parcel-plugin-rsc-router";
 const CONFIG_PACKAGE_NAME: &str = "@renr/parcel-config-rsc-router";
 const LEGACY_PACKAGE_NAME: &str = "@renr/parcel-reporter-rsc-router";
+const VIRTUAL_PRERENDER_SPECIFIER: &str = "virtual:parcel-rsc-router/prerender";
+const VIRTUAL_PRERENDER_MODULE_FILE: &str = "__parcel_rsc_prerender__.ts";
 const WORKER_IPC_PREFIX: &str = "__PARCEL_RSC_WORKER_IPC__";
 const WORKER_MAX_RUNS: u64 = 50;
 const WORKER_MAX_RSS_BYTES: u64 = 768 * 1024 * 1024;
@@ -28,7 +30,12 @@ const DISALLOWED_CHARS: &[char] = &[
   ' ', '\t', '\n', '\r', '\\', '?', '#', ':', '*', '<', '>', '|', '!', '$', '%',
 ];
 
+/// Marks the virtual prerender module so `build_success` finds its bundle directly
+/// via `BundleGraph::assets_tagged` without scanning JS bundle contents on disk.
+static PRERENDER_ENTRY: Tag = tag!("prerender-entry");
+
 #[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ReporterConfig {
   source: Option<String>,
   output: Option<String>,
@@ -208,89 +215,38 @@ impl RscRouterPlugin {
       output_path,
     })
   }
-}
 
-impl Plugin for RscRouterPlugin {
-  fn new(config: &Config, options: &Options) -> Result<Self, Diagnostic> {
-    let resolved = Self::resolve_project_config(config, options)?;
-    Ok(Self {
-      config: resolved,
-      cache: Mutex::new(RouteCache::default()),
-    })
+  fn virtual_module_path(&self) -> PathBuf {
+    self
+      .config
+      .output_path
+      .parent()
+      .unwrap_or(&self.config.root_dir)
+      .join(VIRTUAL_PRERENDER_MODULE_FILE)
   }
 
-  fn transform(&self, asset: &mut Asset, options: &Options) -> Result<(), Diagnostic> {
-    if asset.target().environment() != Environment::ReactServer {
-      return Ok(());
-    }
-
-    let asset_path = asset.file_path();
-    if !is_same_path(&asset_path, &self.config.output_path) {
-      return Ok(());
-    }
-
-    let Some(ref pages) = self.config.pages else {
-      return Err(missing_source_diagnostic(&self.config.pkg_path));
-    };
-
-    // Track routes.ts via Parcel's Options::read_file so that adding/removing
-    // a page (which updates routes.ts in build_start) invalidates this transform.
-    let _ = options.read_file(&self.config.output_path);
-
-    let mut files = get_files_and_normalize_paths(pages).map_err(Diagnostic::new)?;
-    files.sort();
-
-    let code = asset.content()?;
-    let footer = format_routes_server_footer(&files, &pages.pages_dir, &self.config.output_path);
-    asset.set_content(format!("{code}\n{footer}"));
-    Ok(())
-  }
-
-  fn build_start(&self, options: &Options) -> Result<(), Diagnostic> {
-    let Some(ref pages) = self.config.pages else {
-      return Err(missing_source_diagnostic(&self.config.pkg_path));
-    };
-
-    let mut cache = self
-      .cache
-      .lock()
-      .map_err(|_| Diagnostic::new("Failed to acquire route cache lock"))?;
-
-    generate_routes_native(
-      pages,
-      &self.config.output_path,
-      &mut cache,
-      |message| options.log(LogLevel::Info, message),
-    )
-    .map_err(Diagnostic::new)
-  }
-
-  fn build_success(&self, event: &BuildSuccess, options: &Options) -> Result<(), Diagnostic> {
-    let mut candidate_bundle: Option<(PathBuf, PathBuf)> = None;
+  fn execute_prerender(
+    &self,
+    bundle_graph: &BundleGraph,
+    bundle_path: &Path,
+    dist_dir: &Path,
+    options: &Options,
+  ) -> Result<(), Diagnostic> {
     let mut current_bundle_hashes: HashMap<PathBuf, (u64, u64)> = HashMap::new();
     let mut bundle_route_map: HashMap<PathBuf, Option<String>> = HashMap::new();
-
     let pages_dir = self.config.pages.as_ref().map(|p| p.pages_dir.as_path());
 
-    for bundle in event.bundle_graph.bundles() {
-      if let Some(dist_path) = bundle.dist_path() {
-        if let Ok(bytes) = fs::read(&dist_path) {
+    for bundle in bundle_graph.bundles() {
+      if let Some(dp) = bundle.dist_path() {
+        if let Ok(bytes) = fs::read(&dp) {
           let is_server_js = bundle.asset_type() == "js"
-            && bundle.target().environment() == Environment::ReactServer;
-          let is_routes_bundle = is_server_js
-            && candidate_bundle.is_none()
-            && std::str::from_utf8(&bytes)
-              .map(|s| s.contains("PARCEL_RSC_PRERENDER"))
-              .unwrap_or(false);
+            && is_server_environment(bundle.target().environment());
+          let is_entry_bundle = is_same_path(&dp, bundle_path);
 
-          if is_routes_bundle {
-            candidate_bundle = Some((dist_path.clone(), bundle.target().dist_dir()));
-          }
-
-          let mapped_route = if is_server_js && !is_routes_bundle {
+          let mapped_route = if is_server_js && !is_entry_bundle {
             pages_dir.and_then(|dir| {
               let entry_idx = bundle.main_entry_asset()?;
-              let asset = event.bundle_graph.asset(entry_idx)?;
+              let asset = bundle_graph.asset(entry_idx)?;
               let entry_path = asset.file_path();
               route_html_from_page_path(&entry_path, dir)
             })
@@ -298,15 +254,11 @@ impl Plugin for RscRouterPlugin {
             None
           };
 
-          bundle_route_map.insert(dist_path.clone(), mapped_route);
-          current_bundle_hashes.insert(dist_path, (bytes.len() as u64, hash_bytes(&bytes)));
+          bundle_route_map.insert(dp.clone(), mapped_route);
+          current_bundle_hashes.insert(dp, (bytes.len() as u64, hash_bytes(&bytes)));
         }
       }
     }
-
-    let Some((bundle_path, dist_dir)) = candidate_bundle else {
-      return Ok(());
-    };
 
     let only_routes = if let Ok(cache) = self.cache.lock() {
       let html_exists = dist_dir.join("index.html").exists();
@@ -337,8 +289,8 @@ impl Plugin for RscRouterPlugin {
         match run_prerender_in_worker(
           &worker_script,
           &self.config.root_dir,
-          &bundle_path,
-          &dist_dir,
+          bundle_path,
+          dist_dir,
           only_routes.as_deref(),
         ) {
           Ok(()) => {
@@ -361,8 +313,8 @@ impl Plugin for RscRouterPlugin {
     if !ran_in_worker {
       run_prerender_oneshot(
         &self.config.root_dir,
-        &bundle_path,
-        &dist_dir,
+        bundle_path,
+        dist_dir,
         only_routes.as_deref(),
         is_dev,
       )?;
@@ -383,6 +335,141 @@ impl Plugin for RscRouterPlugin {
       format!("✅ Static routes prerendered ({scope} in {elapsed:.2}s)."),
     );
     Ok(())
+  }
+}
+
+impl Plugin for RscRouterPlugin {
+  fn new(config: &Config, options: &Options) -> Result<Self, Diagnostic> {
+    let resolved = Self::resolve_project_config(config, options)?;
+    Ok(Self {
+      config: resolved,
+      cache: Mutex::new(RouteCache::default()),
+    })
+  }
+
+  fn resolve(
+    &self,
+    _dep: &Dependency,
+    specifier: &str,
+    _pipeline: Option<&str>,
+    _options: &Options,
+  ) -> Result<ResolveResult, Diagnostic> {
+    if specifier == VIRTUAL_PRERENDER_SPECIFIER {
+      return Ok(ResolveResult::load(self.virtual_module_path()).with_tag(PRERENDER_ENTRY));
+    }
+
+    Ok(ResolveResult::None)
+  }
+
+  fn load(&self, asset: &mut Asset, options: &Options) -> Result<(), Diagnostic> {
+    let Some(ref pages) = self.config.pages else {
+      return Err(missing_source_diagnostic(&self.config.pkg_path));
+    };
+
+    // Register the pages directory with Parcel's watcher so adding/removing a page
+    // invalidates only this virtual module.
+    let _ = options.glob(pages.pages_dir.join("**/*"));
+
+    let mut files = get_files_and_normalize_paths(pages).map_err(Diagnostic::new)?;
+    files.sort();
+
+    let route_tree = build_route_tree(&files).map_err(Diagnostic::new)?;
+    let flat_pages = flatten_route_tree(&route_tree);
+    let content = format_virtual_prerender_module(
+      &flat_pages,
+      &files,
+      &pages.pages_dir,
+      &asset.file_path(),
+    );
+    asset.set_content(content);
+    Ok(())
+  }
+
+  fn transform(&self, asset: &mut Asset, _options: &Options) -> Result<(), Diagnostic> {
+    if !is_server_environment(asset.target().environment()) {
+      return Ok(());
+    }
+
+    let asset_path = asset.file_path();
+    if !is_same_path(&asset_path, &self.config.output_path) {
+      return Ok(());
+    }
+
+    if self.config.pages.is_none() {
+      return Err(missing_source_diagnostic(&self.config.pkg_path));
+    }
+
+    // Keep routes.ts on disk as pure TypeScript and pull in the virtual prerender
+    // module on the server target only. Adding/removing pages invalidates only
+    // the virtual module via Resolver::load.
+    let code = asset.content()?;
+    asset.set_content(format!("{code}\nimport \"{VIRTUAL_PRERENDER_SPECIFIER}\";\n"));
+    Ok(())
+  }
+
+  fn build_start(&self, options: &Options) -> Result<(), Diagnostic> {
+    let Some(ref pages) = self.config.pages else {
+      return Err(missing_source_diagnostic(&self.config.pkg_path));
+    };
+
+    let mut cache = self
+      .cache
+      .lock()
+      .map_err(|_| Diagnostic::new("Failed to acquire route cache lock"))?;
+
+    generate_routes_native(
+      pages,
+      &self.config.output_path,
+      &mut cache,
+      |message| options.log(LogLevel::Info, message),
+    )
+    .map_err(Diagnostic::new)
+  }
+
+  fn build_success(&self, event: &BuildSuccess, options: &Options) -> Result<(), Diagnostic> {
+    let tagged_assets: HashSet<u32> = event
+      .bundle_graph
+      .assets_tagged(PRERENDER_ENTRY)
+      .map(|a| a.index())
+      .collect();
+
+    let candidate_bundle = if !tagged_assets.is_empty() {
+      event.bundle_graph.bundles().find_map(|bundle| {
+        let is_server_js = bundle.asset_type() == "js"
+          && is_server_environment(bundle.target().environment());
+        if !is_server_js {
+          return None;
+        }
+        let contains_tagged = bundle.assets().any(|idx| tagged_assets.contains(&idx));
+        if contains_tagged {
+          let dist_path = bundle.dist_path()?;
+          Some((dist_path, bundle.target().dist_dir()))
+        } else {
+          None
+        }
+      })
+    } else {
+      // Fallback for legacy configs without the virtual module resolver.
+      event.bundle_graph.bundles().find_map(|bundle| {
+        let is_server_js = bundle.asset_type() == "js"
+          && is_server_environment(bundle.target().environment());
+        if !is_server_js {
+          return None;
+        }
+        let dist_path = bundle.dist_path()?;
+        let bytes = fs::read(&dist_path).ok()?;
+        std::str::from_utf8(&bytes)
+          .ok()?
+          .contains("PARCEL_RSC_PRERENDER")
+          .then(|| (dist_path, bundle.target().dist_dir()))
+      })
+    };
+
+    let Some((bundle_path, dist_dir)) = candidate_bundle else {
+      return Ok(());
+    };
+
+    self.execute_prerender(&event.bundle_graph, &bundle_path, &dist_dir, options)
   }
 }
 
@@ -831,6 +918,32 @@ where
   ));
 
   Ok(())
+}
+
+fn is_server_environment(env: Environment) -> bool {
+  matches!(
+    env,
+    Environment::Node
+      | Environment::Bun
+      | Environment::Deno
+      | Environment::Workerd
+      | Environment::ReactServer
+  )
+}
+
+pub fn format_virtual_prerender_module(
+  pages: &[GeneratedRouteData],
+  files: &[String],
+  pages_dir: &Path,
+  virtual_module_path: &Path,
+) -> String {
+  let flat_routes_items: Vec<String> = pages
+    .iter()
+    .map(|page| format!("{},", format_route_data_ts(page, 2)))
+    .collect();
+  let flat_routes_ts = format!("const flatRoutes = [\n{}\n];\n\n", flat_routes_items.join("\n"));
+  let footer = format_routes_server_footer(files, pages_dir, virtual_module_path);
+  format!("{flat_routes_ts}{footer}")
 }
 
 pub fn format_routes_server_footer(
@@ -1528,5 +1641,38 @@ mod tests {
   fn test_hash_bytes_differs_on_change() {
     assert_eq!(hash_bytes(b"bundle-v1"), hash_bytes(b"bundle-v1"));
     assert_ne!(hash_bytes(b"bundle-v1"), hash_bytes(b"bundle-v2"));
+  }
+
+  #[test]
+  fn test_is_server_environment() {
+    assert!(is_server_environment(Environment::Node));
+    assert!(is_server_environment(Environment::Bun));
+    assert!(is_server_environment(Environment::Deno));
+    assert!(is_server_environment(Environment::Workerd));
+    assert!(is_server_environment(Environment::ReactServer));
+    assert!(!is_server_environment(Environment::Browser));
+    assert!(!is_server_environment(Environment::WebWorker));
+    assert!(!is_server_environment(Environment::ReactClient));
+  }
+
+  #[test]
+  fn test_format_virtual_prerender_module() {
+    let pages = vec![GeneratedRouteData {
+      path: "/".to_owned(),
+      slug: "index".to_owned(),
+      rsc: "/index.rsc".to_owned(),
+      html: "/index.html".to_owned(),
+    }];
+    let files = vec!["index.tsx".to_owned()];
+    let out = format_virtual_prerender_module(
+      &pages,
+      &files,
+      Path::new("/project/src/pages"),
+      Path::new("/project/__parcel_rsc_prerender__.ts"),
+    );
+    assert!(out.contains("const flatRoutes = ["));
+    assert!(out.contains("path: \"/\""));
+    assert!(out.contains("import(\"./src/pages/index.js\")"));
+    assert!(out.contains("__parcelRscPrerender"));
   }
 }

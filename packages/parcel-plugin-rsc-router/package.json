@@ -34,7 +34,7 @@
     }
   },
   "engines": {
-    "parcel": "^3.0.0-alpha.3"
+    "parcel": "^3.0.0-alpha.6"
   },
   "parcel": {
     "abi": 1,
